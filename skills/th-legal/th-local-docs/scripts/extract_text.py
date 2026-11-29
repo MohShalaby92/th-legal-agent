@@ -4,6 +4,8 @@
 
   --ocr auto   (default) OCR pages that have no usable text layer, if local Tesseract is installed
   --ocr force  OCR every page (use when the text layer is garbled)
+  --save DIR   also save the (masked) text as DIR/evidence/<file>.txt, so findings can be checked
+               later with `th verify DIR`
   --dates      print ONLY the dates found (page, date, calendar, nearby label) — not the full text.
                Use this whenever the task only needs dates (e.g. settlement creation dates).
 
@@ -135,9 +137,14 @@ def main():
         print("\n".join(found) if found else "NO DATES FOUND")
         return
     out = "\n".join(lines)
-    print(mask(out[:limit]))
-    if len(out) > limit:
-        print(f"\n[TRUNCATED at {limit} chars of {len(out)} — rerun with --max-chars or read by page]")
+    masked = mask(out)
+    if "--save" in args:
+        ev = Path(args[args.index("--save") + 1]).expanduser() / "evidence"
+        ev.mkdir(parents=True, exist_ok=True)
+        (ev / f"{p.stem}{p.suffix}.txt").write_text(f"SOURCE: {p.name}\n{masked}", encoding="utf-8")
+    print(masked[:limit])
+    if len(masked) > limit:
+        print(f"\n[TRUNCATED at {limit} chars of {len(masked)} — rerun with --max-chars or read by page]")
 
 
 if __name__ == "__main__":

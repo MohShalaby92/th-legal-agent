@@ -38,7 +38,17 @@ so members must not paste personal data into chat. iLovePDF uploads leave the PC
 ```
 python tests/test_masker.py
 python tests/test_plugin.py
+python tests/test_tasks.py
 ```
+
+## Task boundaries and engine gate (v1.2.0)
+- `plugins/th-privacy-shield/policy.json`: approved engines (Claude Opus ≥ 5.5, ChatGPT Sol ≥ 5.6; to approve a
+  newer family add an entry), `max_tasks_per_session` (2), `handoff_context_ratio` (0.5).
+- `tasks.py`: task cards / plans on disk (`~/TH-Work/<date>_<Mn>_<slug>/task.json`), approved only by the user
+  (`/approve`), state injected every turn, task header + handoff notice on every reply.
+- `gates.py`: changing actions only inside an approved plan step of the right kind — coverage in `docs/GATES.md`.
+- `th find`, `th verify`, `th session-log`, `th browser tidy`: file search, report-vs-evidence check, real
+  masked transcript, closing the agent's tabs.
 End-to-end (no real AI, no network): start `python tests/fake_llm.py <log.jsonl> <out.txt>`, point a test
 profile at `http://127.0.0.1:8765/v1` (`model.provider custom`), send a message with synthetic PII and
 check the log contains no raw values.

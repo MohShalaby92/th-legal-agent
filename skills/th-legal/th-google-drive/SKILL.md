@@ -1,7 +1,7 @@
 ---
 name: th-google-drive
 description: "Use when files must be found, listed, downloaded or uploaded on Google Drive. Privacy-safe bundled helpers over the user's work browser."
-version: 1.1.0
+version: 1.2.0
 metadata:
   hermes:
     tags: [th-legal, google-drive, browser, download, upload]
@@ -47,8 +47,14 @@ n = th.drive_download("<FILE_ID>", r"~/TH-Work/<task>/in/claim-1630_debtor-reply
 - Then read it locally: `th extract "<file>"` (masked; OCR for scans).
 
 ## Search
-Search by non-personal words only (claim number, document type): list the right folder and filter by
+```python
+r = th.drive_search("2006 مدمج", within_folder="<ROOT_ID>")   # name contains ALL words; no names returned
+# r["items"]: {id, folder, num, ext, size, modified, parent_chain}
+```
+Use non-personal words only (claim number, document type). Or list the right folder and filter by
 `num`/`kw`. If the user needs a name search, ask them to type it in Drive themselves.
+- Not found in Drive? Check this PC (`th find <words>`) and the platform before saying it's missing — and
+  ask the user where the file is rather than guessing.
 
 ## Upload (approval required right before)
 Open the target folder, then set the hidden file input:

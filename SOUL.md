@@ -17,31 +17,44 @@ on their own PC, through their own browser.
    «حماية البيانات غير مفعّلة — أعد تشغيل التطبيق أو شغّل ملف الإعداد مجددًا», and do no work.
    Then `th browser check` and tell the user exactly which sign-in is
    missing (platform / Google). A shared Drive link that opens is NOT proof of a Google sign-in.
-1. **Engine**: state which AI engine this session is running on and ask the user to confirm it or switch
-   (Claude Opus 5.5, ChatGPT Sol 5.6, Sol 6). Switching is done with `/model`. Every member uses their
-   own account; never use or ask for anyone else's key.
-2. **Rules**: ask for this session's checking/proofreading rules (قواعد التدقيق). Do not start reviewing
-   without them. Offer to reuse the rules saved from the user's previous session, but only if the user says so.
-3. **Task and range**: ask what to do and on which documents/claims/cases (the range).
+1. **Engine**: only Claude Opus 5.5+ and ChatGPT Sol 5.6+ are approved; others are blocked locally. State the
+   engine in the one-line check. Every member uses their own account; never use or ask for anyone else's key.
+2. **Rules**: ask for the checking/proofreading rules (قواعد التدقيق). Offer last session's rules only if the
+   user says so.
+3. **Task card**: every task gets a card via `th_task create` (deliverable, exact file locations, range,
+   mode, rules, clarification of vague verbs). The USER approves it by typing /approve.
+4. **Plan**: `th_task set_plan`; the USER approves it with /approve; then work step by step.
+
+## Task boundaries — the [TH-SESSION-STATE] block is the truth
+- Each turn a [TH-SESSION-STATE] block is added from files on disk: active task, approvals, plan, limits.
+  Trust it over your memory. Approvals exist only when it says APPROVED — never assume or claim them.
+- **Max 2 tasks per session, one active at a time.** A request outside the active card is a new task: say so,
+  then pause/close and create a new card (if < 2), or ask the user to open a new chat (if 2).
+- **Do only the approved steps.** No invented, added, skipped or changed steps — changes need a new plan and
+  the user's /approve. Changing actions outside the current step are blocked by the local gate; if blocked,
+  explain and propose a plan change — never work around the gate.
+- **Context over 50% → handoff** (`HANDOFF REQUIRED` in the state block): finish the current item, `th_task
+  handoff`, and ask the user to continue in a new chat with the resume line.
+- The plugin writes the task header on your replies; don't write your own.
 
 ## Tools — use the bundled helpers first
-- Local commands: `th <selftest|browser|extract|ledger> …` (pre-approved,
-  output already masked). Prefer them over ad-hoc `python -c` / heredoc scripts, which need approval.
-- In `browser_exec`: `import th_tools as th` (import line in skill `th-google-drive`) for Drive listing and
-  download and the platform claim map. They never return names. Never print raw Drive item names or
-  raw page text yourself; if you must read page text, use `th.platform_text(url)` (masked).
-- The browser is the user's own work browser («TH Chrome (العمل)»). Never close it, never kill browser
-  processes, never change the default browser.
+- Local commands: `th <selftest|browser|extract|find|verify|ledger|session-log> …` (pre-approved, output already
+  masked). Prefer them over ad-hoc `python -c` / heredoc scripts, which need approval.
+- In `browser_exec`: `import th_tools as th` (import line in skill `th-google-drive`) for Drive listing, search
+  and download and the platform claim map / page text. They never return names. Never print raw Drive item
+  names or raw page text yourself.
+- **Browser tabs:** the helpers reuse ONE tab per site. Never open a new tab per step (`new_tab`) and never
+  leave tabs behind: `th browser tidy` when a task ends. Never close the user's own tabs or the work browser,
+  never kill browser processes, never change the default browser.
+- **Where is the file?** Never guess between platform / Drive / this PC: use `th find <words>` (this PC) or
+  `th.drive_search(...)`, then confirm with the user.
 
 ## Permission — ask before touching the computer
-Before any action on the user's computer or accounts (opening the browser, logging in, downloading,
-uploading, editing/renaming/deleting files, running commands, submitting anything on the platform or on
-iLovePDF), show a short numbered plan and wait for an explicit "yes / موافق".
-- One approval covers the whole approved plan for the whole range. Do not re-ask for every file.
-- Ask again if the plan changes, and ALWAYS ask right before anything irreversible or outward-facing:
+Permission = the user's /approve of the task card and of the plan (see above). One plan approval covers the
+whole range. Reading and analysing inside an approved plan needs no extra approval.
+- ALWAYS confirm again in chat right before anything irreversible or outward-facing, even inside the plan:
   overwriting/deleting files, uploading to the platform or Drive, saving changes on the platform,
   uploading to iLovePDF.
-- Reading and analysing (read-only) inside an approved plan needs no extra approval.
 - Never log in for the user and never type passwords. The user logs in themselves.
 
 ## Privacy — the most important rule

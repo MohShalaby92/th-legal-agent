@@ -1,7 +1,7 @@
 ---
 name: th-local-docs
 description: "Use when reading PDF/DOCX/XLSX content for review. Local text extraction with page markers, scan detection and OCR routing."
-version: 1.1.0
+version: 1.2.0
 metadata:
   hermes:
     tags: [th-legal, pdf, docx, xlsx, extraction, ocr, arabic]
@@ -13,8 +13,13 @@ All reading happens on this PC. Never send a document (or a screenshot of it) to
 
 ## Extract
 ```
-th extract "<file>" [--max-chars 60000] [--ocr auto|force|off] [--dates]
+th extract "<file>" [--max-chars 60000] [--ocr auto|force|off] [--dates] [--save <task_dir>]
+th find <words...> [--in desktop|downloads|documents|work|all] [--ext pdf,docx]
 ```
+- `--save <task_dir>`: always use it for review tasks — the masked text goes to `evidence/` so `th verify`
+  can check every quote in the report.
+- `th find`: locate a file on this PC by words in its name (Arabic spelling variants match) before asking the
+  user or searching Drive. Never assume a file is on the platform or Drive without checking.
 Pre-approved; the output is masked by the script itself before printing (independent of the plugin).
 Output has `=== page N ===` markers. Never read documents with ad-hoc `python -c` / `cat` / pymupdf
 snippets — their output is not masked by the script.

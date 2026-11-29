@@ -7,11 +7,14 @@ Load inside browser_exec (one line, works on every member's PC):
 Then:
     th.drive_list(folder_id)                 -> list of {id, folder, num, kw, ext, size, created, modified}  (NO names)
     th.drive_find_claims(root_id, lo, hi)    -> {claim_no: folder_id} for a range (+ 'duplicates', 'missing')
+    th.drive_search(words, within_folder)    -> items whose name contains the words (non-personal words only)
     th.drive_download(file_id, dest_path)    -> bytes written (file saved under YOUR safe name)
     th.platform_claim_map(case_id, lo, hi)   -> {claim_no: claim_id} via the claims list pages (no navigation)
-    th.platform_text(url)                    -> masked text of a platform page (fetched, not navigated)
+    th.platform_text(url, save_to=task_dir)  -> masked text of a platform page (+ saved as evidence)
+    th.tidy_tabs()                           -> close the tabs the agent opened (user tabs stay)
     th.save_json(obj, path) / th.load_json(path)
 
+One working tab per site is reused; never open new tabs yourself for each step.
 All functions talk to the user's work browser through CDP evaluate with long timeouts (slow pages
 don't hit the 5 s default) and never return item names or page text unmasked.
 """
@@ -19,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 import uuid
@@ -44,6 +48,29 @@ def _get_cdp():
 
 
 # ----------------------------------------------------------------------------- tab plumbing
+# One working tab per site. Tabs the agent opens are recorded so they can be reused and closed
+# (`th browser tidy`); the user's own tabs are never closed.
+_TABS_FILE = Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / "TH-Legal" / "state" / "agent_tabs.json"
+
+
+def _tabs_load() -> dict:
+    try:
+        return json.loads(_TABS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _tabs_save(d: dict) -> None:
+    _TABS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    _TABS_FILE.write_text(json.dumps(d), encoding="utf-8")
+
+
+def _register_tab(tid: str, host: str) -> None:
+    d = _tabs_load()
+    d[tid] = {"host": host, "t": time.time()}
+    _tabs_save(d)
+
+
 def _alive(target_id: str, host: str = "") -> bool:
     try:
         st = _evaluate(target_id, "document.readyState + ' ' + location.href", 6) or ""
@@ -53,22 +80,56 @@ def _alive(target_id: str, host: str = "") -> bool:
 
 
 def _tab_for(host: str, open_url: str) -> str:
-    """A responsive tab on `host`. Background tabs may be frozen by Chrome, so the tab is brought to the
-    front and probed; a frozen/stuck tab is replaced by a fresh one."""
+    """The ONE working tab for `host`: the agent's own tab if alive, else a user tab on that site, else a new
+    tab (recorded). Background tabs may be frozen by Chrome, so a candidate is brought forward and probed.
+    Extra agent tabs on the same site are closed."""
     cdp = _get_cdp()
     tabs = [t for t in cdp("Target.getTargets")["targetInfos"] if t.get("type") == "page"]
-    for t in reversed(tabs):
-        if t.get("url", "").startswith(host):
-            try:
-                cdp("Target.activateTarget", targetId=t["targetId"])
-            except Exception:
-                pass
-            if _alive(t["targetId"], host):
-                return t["targetId"]
+    ours = _tabs_load()
+    open_ids = {t["targetId"] for t in tabs}
+    if any(k not in open_ids for k in ours):
+        ours = {k: v for k, v in ours.items() if k in open_ids}
+        _tabs_save(ours)
+    on_host = [t for t in tabs if t.get("url", "").startswith(host)]
+    on_host.sort(key=lambda t: (t["targetId"] not in ours, 0))  # agent tabs first
+    chosen = None
+    for t in on_host[:2]:
+        try:
+            cdp("Target.activateTarget", targetId=t["targetId"])
+        except Exception:
+            pass
+        if _alive(t["targetId"], host):
+            chosen = t["targetId"]
             break
-    tid = cdp("Target.createTarget", url=open_url)["targetId"]
-    _wait_ready(tid, 40, host)
-    return tid
+    if chosen is None:
+        chosen = cdp("Target.createTarget", url=open_url)["targetId"]
+        _register_tab(chosen, host)
+        _wait_ready(chosen, 40, host)
+    for t in on_host:  # duplicates the agent opened earlier on this site
+        if t["targetId"] != chosen and t["targetId"] in ours:
+            close_tab_id(t["targetId"])
+    return chosen
+
+
+def close_tab_id(tid: str) -> None:
+    try:
+        _get_cdp()("Target.closeTarget", targetId=tid)
+    except Exception:
+        pass
+    d = _tabs_load()
+    if d.pop(tid, None) is not None:
+        _tabs_save(d)
+
+
+def tidy_tabs() -> int:
+    """Close every tab the agent opened (user tabs stay). Returns how many were closed."""
+    d = _tabs_load()
+    n = 0
+    for tid in list(d):
+        close_tab_id(tid)
+        n += 1
+    _tabs_save({})
+    return n
 
 
 def _evaluate(target_id: str, expr: str, timeout: float = 180):
@@ -165,6 +226,52 @@ def drive_download(file_id: str, dest_path: str, timeout: float = 300) -> int:
         tmp.rmdir()
 
 
+_SEARCH_JS = r"""(async (P) => {
+  const cookies = Object.fromEntries(document.cookie.split('; ').map(c => [c.slice(0, c.indexOf('=')), c.slice(c.indexOf('=') + 1)]));
+  const sapisid = cookies['SAPISID'] || cookies['__Secure-3PAPISID'] || cookies['__Secure-1PAPISID'];
+  if (!sapisid) return JSON.stringify({ok: false, error: 'not signed in to Google'});
+  const ts = Math.floor(Date.now() / 1000);
+  const dig = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(`${ts} ${sapisid} https://drive.google.com`));
+  const auth = 'SAPISIDHASH ' + ts + '_' + [...new Uint8Array(dig)].map(b => b.toString(16).padStart(2, '0')).join('');
+  const w = window.WIZ_global_data || {};
+  const key = (typeof w.yLTeS === 'string' && w.yLTeS) || Object.values(w).find(v => typeof v === 'string' && /^AIza[\w-]{30,}$/.test(v));
+  if (!key) return JSON.stringify({ok: false, error: 'Drive API key not found (open drive.google.com first)'});
+  const H = {headers: {Authorization: auth, 'X-Goog-AuthUser': '0'}, credentials: 'include'};
+  const api = (path, params) => fetch('https://clients6.google.com/drive/v3/' + path + '?' + new URLSearchParams({...params, key, supportsAllDrives: 'true'}), H).then(r => r.json());
+  const esc = s => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const q = P.words.map(x => `name contains '${esc(x)}'`).join(' and ') + ' and trashed = false';
+  const r = await api('files', {q, fields: 'files(id,name,mimeType,size,modifiedTime,parents)', pageSize: '200', includeItemsFromAllDrives: 'true', corpora: 'allDrives'});
+  if (r.error) return JSON.stringify({ok: false, error: r.error.message});
+  const parentCache = {};
+  const chain = async (id) => { const out = []; let cur = id;
+    for (let i = 0; i < 8 && cur; i++) { if (P.within && cur === P.within) { out.push(cur); return {inScope: true, chain: out}; }
+      if (!(cur in parentCache)) { const f = await api('files/' + cur, {fields: 'parents'}); parentCache[cur] = (f.parents || [])[0] || null; }
+      out.push(cur); cur = parentCache[cur]; }
+    return {inScope: !P.within, chain: out}; };
+  const items = [];
+  for (const f of r.files || []) {
+    const c = await chain((f.parents || [])[0]);
+    const n = f.name || ''; const m = n.match(/^\s*(\d+)/);
+    items.push({id: f.id, folder: f.mimeType === 'application/vnd.google-apps.folder', num: m ? m[1] : null,
+      ext: (n.match(/\.(\w{2,5})$/) || [, ''])[1].toLowerCase(), size: f.size ? +f.size : null, modified: f.modifiedTime,
+      in_scope: c.inScope, parent_chain: c.chain});
+  }
+  return JSON.stringify({ok: true, count: items.length, items: P.within ? items.filter(i => i.in_scope) : items});
+})(__PARAMS__)"""
+
+
+def drive_search(words, within_folder: str | None = None) -> dict:
+    """Find Drive items whose NAME contains all `words` (non-personal words only: claim number, document type).
+    `within_folder` limits results to that folder tree. Returns ids/types/sizes + parent chain, never names."""
+    if isinstance(words, str):
+        words = [w for w in words.split() if w]
+    tid = _tab_for("https://drive.google.com", "https://drive.google.com/drive/my-drive")
+    res = json.loads(_retry(lambda: _evaluate(tid, _SEARCH_JS.replace("__PARAMS__", json.dumps({"words": words, "within": within_folder})), 240)))
+    if not res.get("ok"):
+        raise RuntimeError(f"Drive search failed: {res.get('error')}")
+    return res
+
+
 # ----------------------------------------------------------------------------- Platform
 _CLAIMS_JS = r"""(async (P) => {
   const parse = html => new DOMParser().parseFromString(html, 'text/html');
@@ -204,13 +311,21 @@ _TEXT_JS = r"""(async (P) => { const r = await fetch(P.url, {credentials: 'inclu
   return (d.querySelector('main') || d.body).innerText || (d.querySelector('main') || d.body).textContent; })(__PARAMS__)"""
 
 
-def platform_text(url: str, max_chars: int = 40000) -> str:
+def platform_text(url: str, max_chars: int = 40000, save_to: str | None = None) -> str:
+    """Masked text of a platform page (fetched, not navigated). save_to = task folder: the same masked text is
+    saved as evidence/<page>.txt so findings can be verified later (th verify)."""
     if url.startswith("/"):
         url = _PLATFORM + url
     tid = _tab_for(_PLATFORM, _PLATFORM + "/dashboard")
     txt = _retry(lambda: _evaluate(tid, _TEXT_JS.replace("__PARAMS__", json.dumps({"url": url})), 120)) or ""
     txt = "\n".join(l.strip() for l in txt.splitlines() if l.strip())
-    return mask(txt[:max_chars])
+    out = mask(txt[:max_chars])
+    if save_to:
+        ev = Path(save_to).expanduser() / "evidence"
+        ev.mkdir(parents=True, exist_ok=True)
+        name = re.sub(r"[^\w-]+", "_", url.split("manage.th-lawfirm.sa")[-1]).strip("_") or "page"
+        (ev / f"platform_{name}.txt").write_text(f"SOURCE: {url}\n{out}", encoding="utf-8")
+    return out
 
 
 # ----------------------------------------------------------------------------- small utils

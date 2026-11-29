@@ -3,12 +3,16 @@
     th <command> [args]            (installed as %LOCALAPPDATA%\\hermes\\bin\\th and th.cmd)
 
   selftest                         privacy self-test (run at session start)
-  browser check|start|status|open-logins
+  browser check|start|status|tidy|open-logins
                                    the work browser (متصفح العمل) and sign-in check
-  extract <file> [--dates] [--ocr auto|force|off] [--max-chars N]
+  extract <file> [--dates] [--ocr auto|force|off] [--max-chars N] [--save <task_dir>]
                                    masked text (or dates only) from PDF/DOCX/XLSX/images, local OCR
   ledger init|next|mark|status <task_dir> ...
                                    progress ledger for range work
+  find <words...> [--in desktop|downloads|documents|work|all] [--ext pdf,docx]
+                                   find files on this PC by name (masked paths)
+  verify <task_dir> [report.md]    check report quotes against saved evidence + plan vs done
+  session-log [--session <id>]     export the real session transcript (masked) to TH-Work/session-logs
   paths                            where the TH skills live (for browser_exec imports)
 """
 import re
@@ -22,6 +26,9 @@ CMDS = {
     "browser": HERE / "th-session-start" / "scripts" / "work_browser.py",
     "extract": HERE / "th-local-docs" / "scripts" / "extract_text.py",
     "ledger": HERE / "th-batch-range" / "scripts" / "ledger.py",
+    "find": HERE / "th-local-docs" / "scripts" / "find_files.py",
+    "verify": HERE / "th-document-review" / "scripts" / "verify.py",
+    "session-log": HERE / "th-session-start" / "scripts" / "session_log.py",
 }
 
 

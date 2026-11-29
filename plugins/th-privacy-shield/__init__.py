@@ -124,10 +124,36 @@ def audit_check() -> dict:
     return {"requests": text.count("\n"), "leaks": leaks}
 
 
+def _block_request(req: dict, model: str) -> dict:
+    """Unapproved engine: send NO content at all — only an instruction to print the block notice."""
+    from . import policy
+    note = policy.blocked_message(model)
+    instr = "Reply with exactly the following text, nothing else:\n" + note
+    new = {k: v for k, v in req.items() if k not in ("messages", "input", "system", "instructions", "tools", "tool_choice")}
+    if "system" in req:  # Anthropic messages
+        new["system"] = instr
+        new["messages"] = [{"role": "user", "content": "."}]
+    elif "input" in req or "instructions" in req:  # Responses API
+        new["instructions"] = instr
+        new["input"] = [{"role": "user", "content": "."}]
+    else:
+        new["messages"] = [{"role": "system", "content": instr}, {"role": "user", "content": "."}]
+    return new
+
+
 def on_llm_request(**kwargs):
     req = kwargs.get("request")
     if not isinstance(req, dict):
         return None
+    try:
+        from . import policy
+        model = str(kwargs.get("model") or req.get("model") or "")
+        ok, why = policy.check(model)
+        if not ok:
+            log.warning("th-privacy-shield: engine %s not approved (%s) — request content withheld", model, why)
+            return {"request": _block_request(req, model), "source": "th-privacy-shield", "reason": "engine not approved"}
+    except Exception:
+        return {"request": _block_request(req, ""), "source": "th-privacy-shield", "reason": "engine policy error"}
     try:
         new = _walk(req, _mask)
         if _audit_on():
@@ -151,6 +177,52 @@ def on_transform_tool_result(tool_name: str = "", args: Any = None, result: Any 
     except Exception:
         return BLOCK_NOTICE
     return masked if masked != result else None
+
+
+def _mask_in_place(node: Any, fn) -> None:
+    """Rewrite strings inside the SAME message objects (the aux hook gets live references)."""
+    if isinstance(node, list):
+        for i, x in enumerate(node):
+            if isinstance(x, str):
+                node[i] = fn(x)
+            else:
+                _mask_in_place(x, fn)
+    elif isinstance(node, dict):
+        t = node.get("type")
+        if isinstance(t, str) and t in IMAGE_TYPES:
+            for k in list(node.keys()):
+                if k != "type":
+                    del node[k]
+            node["type"] = "text"
+            node["text"] = IMAGE_NOTICE
+            return
+        for k, v in list(node.items()):
+            if k in SKIP_KEYS:
+                continue
+            if isinstance(v, str):
+                node[k] = fn(v)
+            else:
+                _mask_in_place(v, fn)
+
+
+def on_pre_auxiliary_call(request_messages: Any = None, model: str = "", aux_task: str = "", **_: Any):
+    """Background calls (compression summaries, approval classifier, ...) bypass llm_request middleware.
+    Mask them in place; if their engine is not approved, blank them."""
+    if not isinstance(request_messages, list):
+        return None
+    try:
+        from . import policy
+        ok, _why = policy.check(model)
+        fn = _mask if ok else (lambda s: BLOCK_NOTICE)
+        _mask_in_place(request_messages, fn)
+        if _audit_on():
+            _audit_write({"aux_task": aux_task, "model": model, "messages": request_messages})
+    except Exception:
+        try:
+            _mask_in_place(request_messages, lambda s: BLOCK_NOTICE)
+        except Exception:
+            pass
+    return None
 
 
 def on_tool_request(**kwargs):
@@ -307,6 +379,13 @@ same value everywhere. Tokens you put in browser/terminal/file tool arguments ar
 locally, so you can fill forms or edit files with them. Write reports with tokens, then call pii_render
 to give the user a real-value copy. Tell the user they can run /pii-reveal to view real values locally.
 Images, scans and PDF attachments are stripped before reaching you — extract text locally instead.
+
+## Task boundaries (حدود المهمة) — enforced locally
+Every turn you receive a [TH-SESSION-STATE] block written by the local plugin from files on disk. It is the
+truth about the active task card, its approved plan, and the session's limits; trust it over your memory.
+Work only through `th_task`: create the card → the USER types /approve → set_plan → the USER types /approve →
+start_step / done_step → close. Changes (uploads, platform saves, edits outside ~/TH-Work, iLovePDF) are blocked by a
+local gate unless the current approved step allows them. The plugin adds a task header to your replies itself.
 """
 
 
@@ -327,10 +406,29 @@ def cmd_audit(raw_args: str = "", **_: Any) -> str:
 
 
 def register(ctx):
+    from . import gates, tasks
     ctx.register_middleware("llm_request", on_llm_request)
     ctx.register_middleware("tool_request", on_tool_request)
     ctx.register_hook("transform_tool_result", on_transform_tool_result)
+    ctx.register_hook("pre_auxiliary_call", on_pre_auxiliary_call)
+    ctx.register_hook("pre_llm_call", tasks.on_pre_llm_call)
+    ctx.register_hook("post_api_request", tasks.on_post_api_request)
+    ctx.register_hook("transform_llm_output", tasks.on_transform_llm_output)
+    ctx.register_hook("pre_tool_call", gates.on_pre_tool_call)
     ctx.register_tool(name="pii_render", toolset="th_privacy", schema=PII_RENDER_SCHEMA, handler=pii_render)
+    ctx.register_tool(name="th_task", toolset="th_privacy", schema=tasks.TOOL_SCHEMA, handler=tasks.tool_handler)
+    for name, fn, desc, hint in (
+        ("approve", tasks.cmd_approve, "اعتماد بطاقة المهمة و/أو خطتها (المستخدم فقط)", "[card|plan]"),
+        ("موافق", tasks.cmd_approve, "اعتماد بطاقة المهمة و/أو خطتها", "[card|plan]"),
+        ("task", tasks.cmd_task, "عرض المهمة النشطة وحالة الجلسة", ""),
+        ("مهمة", tasks.cmd_task, "عرض المهمة النشطة وحالة الجلسة", ""),
+        ("handoff", tasks.cmd_handoff, "حفظ ملف التسليم والانتقال إلى محادثة جديدة", ""),
+        ("تسليم", tasks.cmd_handoff, "حفظ ملف التسليم والانتقال إلى محادثة جديدة", ""),
+    ):
+        try:
+            ctx.register_command(name, fn, description=desc, args_hint=hint)
+        except Exception as exc:
+            log.warning("th-privacy-shield: command /%s not registered: %s", name, exc)
     ctx.register_command("pii-reveal", cmd_reveal, description="عرض القيم الحقيقية للرموز محليًا", args_hint="[TOKEN]")
     ctx.register_command("pii-name", cmd_add_name, description="إضافة اسم ليُحجب دائمًا", args_hint="<الاسم>")
     ctx.register_command("pii-clear", cmd_clear, description="مسح جدول الرموز", args_hint="تأكيد")

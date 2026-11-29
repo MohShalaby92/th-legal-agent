@@ -147,13 +147,27 @@ RE_PHONE = re.compile(
 RE_PHONE_966 = re.compile(rf"(?<![\d])966{GAP}?5(?:{GAP}?\d){{8}}(?!\d)")
 RE_TEN = re.compile(r"(?<!\d)\d{10}(?!\d)")
 RE_LONGNUM = re.compile(r"(?<![\d,.])\d{8,}(?![\d,.]\d)")
+# Technical identifiers that merely CONTAIN digit runs (hashes, UUIDs, session/model ids, timestamps):
+# not personal data, and masking them only confuses the model.
+RE_TECH_HEX = re.compile(r"(?<![0-9A-Za-z])(?=[0-9a-fA-F-]*[a-fA-F])(?=[0-9a-fA-F-]*\d)[0-9a-fA-F][0-9a-fA-F-]{15,}(?![0-9A-Za-z])")
+RE_TECH_ID = re.compile(r"(?i)(?<![0-9A-Za-z])(?:claude|gpt|gemini|anthropic|openai|bedrock)[\w.\-/:]*?20\d{6}(?![0-9])")
+RE_TIMESTAMP = re.compile(r"(?<!\d)20\d\d(?:0[1-9]|1[0-2])(?:[0-2]\d|3[01])(?:[01]\d|2[0-3])[0-5]\d[0-5]\d(?!\d)")
+
+
+def _tech_ranges(dv: str) -> list[tuple[int, int]]:
+    out = [(m.start(), m.end()) for rx in (RE_TECH_HEX, RE_TECH_ID, RE_TIMESTAMP) for m in rx.finditer(dv)]
+    return out
+
+
+def _inside(a: int, b: int, ranges: list[tuple[int, int]]) -> bool:
+    return any(s <= a and b <= e for s, e in ranges)
 RE_SHORTADDR = re.compile(r"\b[A-Z]{4}\d{4}\b")
 RE_PASSPORT = re.compile(r"(?:جواز(?:\s+ال)?\s*سفر|رقم الجواز|Passport(?:\s*No\.?)?)\s*[:#/]?\s*([A-Z]{1,2}\d{6,8}|\d{8,9})", re.I)
 RE_BLDG = re.compile(r"(?:رقم المبنى|رقم المبني|المبنى|Building(?:\s*No\.?)?)\s*[:/]?\s*(\d{1,6})")
 RE_POSTAL = re.compile(r"(?:الرمز البريدي|ص\.?\s?ب|Postal\s*Code|Zip)\s*[:/]?\s*(\d{3,6})")
 RE_ADDNUM = re.compile(r"(?:الرقم الإضافي|الرقم الاضافي|Additional\s*No\.?)\s*[:/]?\s*(\d{1,6})")
-RE_STREET = re.compile(rf"(?<![{AR}])(?:حي|الحي|شارع|ش\.)[ 	\u00a0]*[:/]?[ 	\u00a0]*((?:{AW})(?:[ 	\u00a0]+{AW}){{0,3}})")
-RE_HONOR = re.compile(rf"(?<![{AR}])(?:{HONORIFICS})[ 	\u00a0]*[:/]?[ 	\u00a0]*((?:{NAME_UNIT})(?:[ 	\u00a0]+{NAME_UNIT}){{0,6}})")
+RE_STREET = re.compile(rf"(?<![{AR}])(?:حي|الحي|شارع|ش\.)(?![{AR}])(?:[ 	\u00a0]+|[ 	\u00a0]*[:/][ 	\u00a0]*)((?:{AW})(?:[ 	\u00a0]+{AW}){{0,3}})")
+RE_HONOR = re.compile(rf"(?<![{AR}])(?:{HONORIFICS})(?![{AR}])(?:[ 	\u00a0]+|[ 	\u00a0]*[:/][ 	\u00a0]*)((?:{NAME_UNIT})(?:[ 	\u00a0]+{NAME_UNIT}){{0,6}})")
 RE_ROLE = re.compile(rf"(?<![{AR}])(?:{ROLE_LABELS})[ 	\u00a0]*[:/][ 	\u00a0]*((?:{NAME_UNIT})(?:[ 	\u00a0]+{NAME_UNIT}){{0,6}})")
 RE_CHAIN = re.compile(
     rf"(?<![{AR}])((?:{NAME_UNIT})[ 	\u00a0]+(?:بن|بنت|ابن|ابنة)[ 	\u00a0]+{NAME_UNIT}"
@@ -304,7 +318,10 @@ def find_spans(text: str, known_names: list[str]) -> list[Span]:
     for rx in (RE_PHONE, RE_PHONE_966):
         for m in rx.finditer(dv):
             add(Span(m.start(), m.end(), "PHONE", text[m.start():m.end()], 88))
+    tech = _tech_ranges(dv)
     for m in RE_TEN.finditer(dv):
+        if _inside(m.start(), m.end(), tech):
+            continue
         d = m.group(0)
         ctx = _context(dv, m.start())
         if re.search(CR_CTX, ctx):
@@ -319,6 +336,8 @@ def find_spans(text: str, known_names: list[str]) -> list[Span]:
             cat = "NUM"
         add(Span(m.start(), m.end(), cat, text[m.start():m.end()], 85, ctx))
     for m in RE_LONGNUM.finditer(dv):
+        if _inside(m.start(), m.end(), tech):
+            continue
         add(Span(m.start(), m.end(), "NUM", text[m.start():m.end()], 40, _context(dv, m.start())))
     for m in RE_STREET.finditer(text):
         val = _trim_name(m.group(1))

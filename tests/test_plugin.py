@@ -47,7 +47,7 @@ def assert_clean(s):
 
 def test_anthropic_request():
     req = {
-        "model": "claude-x", "system": [{"type": "text", "text": "memory: " + RAW}],
+        "model": "claude-opus-5-5", "system": [{"type": "text", "text": "memory: " + RAW}],
         "messages": [
             {"role": "user", "content": RAW},
             {"role": "assistant", "content": [
@@ -69,7 +69,7 @@ def test_anthropic_request():
 
 def test_openai_json_escaped_tool_result():
     escaped = json.dumps({"page_text": RAW})  # ensure_ascii -> \u0645 escapes
-    req = {"model": "gpt-x", "messages": [
+    req = {"model": "gpt-6-sol", "messages": [
         {"role": "tool", "tool_call_id": "c1", "content": escaped},
         {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,BBBB"}}]}]}
     out = dumps(ctx.mw["llm_request"](request=req)["request"])
@@ -78,7 +78,7 @@ def test_openai_json_escaped_tool_result():
 
 
 def test_responses_api_shape():
-    req = {"model": "gpt-x", "instructions": RAW,
+    req = {"model": "gpt-6-sol", "instructions": RAW,
            "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": RAW}]},
                      {"type": "function_call_output", "call_id": "c", "output": RAW},
                      {"type": "input_file", "file_data": "CCCC"}]}
@@ -102,7 +102,7 @@ def test_fail_closed():
     orig = P.M.mask_text
     P.M.mask_text = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
     try:
-        out = dumps(ctx.mw["llm_request"](request={"model": "m", "messages": [{"role": "user", "content": RAW}]})["request"])
+        out = dumps(ctx.mw["llm_request"](request={"model": "claude-opus-5-5", "messages": [{"role": "user", "content": RAW}]})["request"])
     finally:
         P.M.mask_text = orig
     assert_clean(out)
@@ -131,7 +131,7 @@ def test_commands():
 
 def test_audit_log_and_leak_check():
     ctx.cmds["pii-audit"]("on")
-    ctx.mw["llm_request"](request={"model": "m", "messages": [{"role": "user", "content": RAW}]})
+    ctx.mw["llm_request"](request={"model": "claude-opus-5-5", "messages": [{"role": "user", "content": RAW}]})
     assert "لا تسرّب" in ctx.cmds["pii-audit"]("check")
     # simulate a leak: write a raw value straight into the audit file
     P._audit_write({"messages": [{"role": "user", "content": GOOD_NID}]})

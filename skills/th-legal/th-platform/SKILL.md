@@ -1,7 +1,7 @@
 ---
 name: th-platform
 description: "Use when working on manage.th-lawfirm.sa (cases, claims, attachments, checklists). Map of pages, safe page reading, file download/upload."
-version: 1.1.0
+version: 1.2.0
 metadata:
   hermes:
     tags: [th-legal, platform, livewire, claims, bankruptcy, arabic]
@@ -24,7 +24,7 @@ to log in again in that window, then continue from the ledger.
 ```python
 import sys, glob, os; sys.path[:0] = glob.glob(os.path.expandvars(r"%LOCALAPPDATA%\hermes\skills\th-legal")) + glob.glob(os.path.expandvars(r"%LOCALAPPDATA%\hermes\profiles\*\skills\th-legal")); import th_tools as th
 m = th.platform_claim_map(234, 1625, 1675)   # {map:{claimNo: claimId}, missing, pages, failed_pages}
-print(th.platform_text(f"/claim/{m['map'][1630]}/studies"))   # masked page text
+print(th.platform_text(f"/claim/{m['map'][1630]}/studies", save_to=TASK_DIR))   # masked text, saved as evidence
 ```
 - **Claim numbers ≠ claim IDs.** The claims search box does not search by claim number. Always map
   numbers → IDs with `platform_claim_map` (it fetches every list page in the background) and save the
@@ -65,7 +65,7 @@ Typical claim workflow seen on the platform: creditor documents received → rev
 ("المستندات مدمجة", e.g. `<claimNo> مدمج.pdf`) → notification proof (اثبات التبليغ) → debtor reply (رد المدين).
 
 ## Reading a page (privacy-safe)
-Prefer `th.platform_text(url)` (masked). For the structured view (label: value lines, attachment groups,
+Prefer `th.platform_text(url, save_to=TASK_DIR)` (masked; saved to evidence/ for `th verify`). For the structured view (label: value lines, attachment groups,
 file cards with `attachment_id`s) on the currently open page:
 ```python
 # inside browser_exec, after loading th_tools (above)

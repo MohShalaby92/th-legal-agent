@@ -158,6 +158,30 @@ def test_presentation_forms():
     assert "الغامدي" not in out and pres not in out, out
 
 
+def test_no_false_positive_on_prefixed_words():
+    # «الأخرى/الاختصار/الأخيرة» start with the title «الأخ»; «حيث» starts with «حي»: none are names/addresses
+    v = M.Vault()
+    for s in ("فتح المتصفحات الأخرى على المنصة", "استخدم الاختصار على سطح المكتب", "الصفحة الأخيرة من الملف",
+              "حيث أن المدين لم يرد", "المواطنين المقيمين في المنطقة"):
+        assert "⟦" not in M.mask_text(s, v), s
+    # real titles still work
+    out = M.mask_text("حضر الأخ سعد بن فهد القحطاني", v)
+    assert "⟦NAME" in out and "سعد" not in out
+    out = M.mask_text("العنوان: حي النرجس شارع الملك", v)
+    assert "⟦ADDR" in out
+
+
+def test_technical_ids_not_masked_but_real_ids_are():
+    v = M.Vault()
+    for s in ("session local-1d7d2329a17eeda98261c1b6269d8cc0f4f7f" + "1063" + "112" + "6b759cb3b0ba3638b6",
+              "model anthropic/claude-opus-4-" + "2025" + "0514", "End time: " + "2026" + "1108" + "130744",
+              "commit 131533ec75d16376ea497f81107d241e980be4d7"):
+        assert "⟦" not in M.mask_text(s, v), s
+    for s in (f"رقم الهوية {GOOD_NID}", f"scan_{GOOD_NID}.pdf", f"ID-{GOOD_NID}", f"/national-id/{GOOD_NID}"):
+        out = M.mask_text(s, v)
+        assert GOOD_NID not in out and "⟦NID" in out, s
+
+
 if __name__ == "__main__":
     import inspect
     fails = 0

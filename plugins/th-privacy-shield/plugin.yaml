@@ -1,11 +1,17 @@
 name: th-privacy-shield
-version: 1.0.0
-description: "Masks Saudi personal data (IDs, iqama, IBAN, phones, names, national address) on the user's PC before anything reaches the AI model; validates IDs/IBANs locally; restores real values only for local tools."
+version: 1.2.0
+description: "Masks Saudi personal data on the user's PC before anything reaches the AI model; allows only approved AI engines; enforces task boundaries (task cards, user-approved plans, action gates, session handoff)."
 author: "TH legal review team"
 provides_tools:
   - pii_render
+  - th_task
 provides_hooks:
   - transform_tool_result
+  - pre_auxiliary_call
+  - pre_llm_call
+  - post_api_request
+  - transform_llm_output
+  - pre_tool_call
 python_dependencies:
   - "pymupdf>=1.24,<2"
   - "python-docx>=1.1,<2"

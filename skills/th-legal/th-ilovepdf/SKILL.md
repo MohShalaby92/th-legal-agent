@@ -1,7 +1,7 @@
 ---
 name: th-ilovepdf
 description: "Use when a PDF must be merged, split, compressed, converted, OCR'd, edited, rotated, numbered, redacted or unlocked. iLovePDF website workflow via the browser."
-version: 1.0.0
+version: 1.2.0
 metadata:
   hermes:
     tags: [th-legal, pdf, ilovepdf, merge, ocr, convert]
@@ -10,6 +10,8 @@ metadata:
 # iLovePDF (https://www.ilovepdf.com)
 
 Team policy: PDF operations are done on the iLovePDF website. Files leave the PC during processing, so:
+- Only inside an `edit` task whose approved plan has a step of kind `ilovepdf` (the local gate blocks
+  uploads, `#processTask` and file inputs otherwise). Read-only tasks never use iLovePDF.
 - Upload ONLY files in the approved plan; show the list (count + file names as tokens) and get approval
   right before the first upload of a batch.
 - After downloading the result, use the "delete" (trash) option on the download page if present.
