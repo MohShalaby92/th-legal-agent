@@ -90,13 +90,13 @@ def test_card_plan_approval_flow_and_injection():
     assert "ACTIVE TASK M1" in inj and "card NOT approved" in inj and "M1-R1" in inj
     # work can't start before approval
     assert not call(sid, action="start_step", step="S1")["ok"]
-    assert "اعتُمدت بطاقة" in ctx.cmds["approve"]("", session_id=sid)
+    assert "اعتُمدت بطاقة" in ctx.cmds["agree"]("", session_id=sid)
     r = call(sid, action="set_plan", steps=[{"text": "قراءة صفحة المطالبة", "kind": "read"},
                                              {"text": "كتابة التقرير", "kind": "write_report"}])
     assert r["ok"]
     # read-only task refuses a write step
     assert not call(sid, action="set_plan", steps=[{"text": "رفع", "kind": "platform_upload"}])["ok"]
-    assert "اعتُمدت الخطة" in ctx.cmds["approve"]("plan", session_id=sid)
+    assert "اعتُمدت الخطة" in ctx.cmds["agree"]("plan", session_id=sid)
     assert call(sid, action="start_step", step="S1")["ok"]
     assert not call(sid, action="start_step", step="S9")["ok"]  # invented step
     out = ctx.hooks["transform_llm_output"](response_text="تم.", session_id=sid, model="claude-opus-5-5")
@@ -111,9 +111,9 @@ def test_vague_terms_need_clarification():
     r = call(sid, action="create", **dict(CARD, title="تنظيم نموذج Word", deliverable="تنظيم الملف",
                                           locations=["local: سطح المكتب / بيان.docx"], mode="edit"))
     assert r["vague_terms"]
-    assert "لا يمكن اعتماد البطاقة" in ctx.cmds["approve"]("", session_id=sid)
+    assert "لا يمكن اعتماد البطاقة" in ctx.cmds["agree"]("", session_id=sid)
     call(sid, action="update_card", clarification="توحيد الخط وترقيم البنود فقط، دون تغيير النص")
-    assert "اعتُمدت بطاقة" in ctx.cmds["approve"]("", session_id=sid)
+    assert "اعتُمدت بطاقة" in ctx.cmds["agree"]("", session_id=sid)
 
 
 def test_max_two_tasks_and_locations_validation():
@@ -168,10 +168,10 @@ def test_gates():
     # an edit task: allowed only inside the matching approved step
     sid2 = "s-gate2"
     call(sid2, action="create", **dict(CARD, mode="edit", title="رفع التقرير للمنصة", deliverable="رفع ملف التقرير إلى مرفقات المطالبة 2006"))
-    ctx.cmds["approve"]("", session_id=sid2)
+    ctx.cmds["agree"]("", session_id=sid2)
     call(sid2, action="set_plan", steps=[{"text": "قراءة", "kind": "read"}, {"text": "رفع الملف", "kind": "platform_upload"}])
     assert "approved by the user" in _gate(sid2, "browser_exec", up)["message"]
-    ctx.cmds["approve"]("plan", session_id=sid2)
+    ctx.cmds["agree"]("plan", session_id=sid2)
     call(sid2, action="start_step", step="S1")
     assert "does not allow" in _gate(sid2, "browser_exec", up)["message"]
     call(sid2, action="start_step", step="S2")
@@ -179,6 +179,19 @@ def test_gates():
     assert _gate(sid2, "browser_exec", {"code": "location.href='https://www.ilovepdf.com/merge_pdf'; js(\"document.querySelector('#processTask').click()\")"})["action"] == "block"
     assert _gate(sid2, "terminal", {"command": "rm C:/Users/x/Desktop/orig.pdf"})["action"] == "block"
     assert _gate(sid2, "terminal", {"command": "rm ~/TH-Work/t/in/tmp.pdf"}) is None
+
+
+def test_commands_do_not_clash_with_hermes_builtins():
+    src = Path(os.path.expandvars(r"%LOCALAPPDATA%")) / "hermes" / "hermes-agent" / "hermes_cli" / "commands.py"
+    if not src.exists():
+        return
+    import re as _re
+    text = src.read_text(encoding="utf-8")
+    builtin = set(_re.findall(r'CommandDef\("([^"]+)"', text))
+    for a in _re.findall(r"aliases=\(([^)]*)\)", text):
+        builtin |= set(_re.findall(r'"([^"]+)"', a))
+    ours = set(ctx.cmds)
+    assert ours and not (ours & builtin), ours & builtin
 
 
 def test_whats_new_shown_once_and_tools_scripts():

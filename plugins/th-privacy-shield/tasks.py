@@ -6,7 +6,7 @@ State lives on disk, not in the model's memory:
 
 Rules enforced here (not by the model):
   * at most N tasks per session (policy.json: max_tasks_per_session), one active at a time
-  * the card and the plan are approved ONLY by the user, with /approve (the model cannot run commands)
+  * the card and the plan are approved ONLY by the user, with /agree (the model cannot run commands)
   * every turn the active card is injected into the request (pre_llm_call), so compression can't erase it
   * every reply gets a task header; a handoff notice is appended once context > handoff ratio
 """
@@ -143,7 +143,7 @@ def card_text(t: dict) -> str:
     vague = t.get("vague_terms") or []
     return (
         f"# بطاقة المهمة {t['id']} — {t['title']}\n"
-        f"- الحالة: {t['status']} · البطاقة: {'معتمدة ✅' if t.get('card_approved') else 'بانتظار موافقة المستخدم (/approve)'}"
+        f"- الحالة: {t['status']} · البطاقة: {'معتمدة ✅' if t.get('card_approved') else 'بانتظار موافقة المستخدم (/agree)'}"
         f" · الخطة: {'معتمدة ✅' if t.get('plan', {}).get('approved') else 'غير معتمدة'}\n"
         f"- الوضع: {MODE_AR.get(t['mode'], t['mode'])}\n"
         f"- المُخرَج المطلوب (واحد فقط): {t['deliverable']}\n"
@@ -235,7 +235,7 @@ def op_create(sid: str, a: dict) -> str:
     s["active"] = str(tdir)
     save_session(s)
     return _ok(task=tid, dir=str(tdir), card=card_text(t), vague_terms=vague,
-               next="Show the card to the user in Arabic and ask them to type /approve to approve it."
+               next="Show the card to the user in Arabic and ask them to type /agree to approve it."
                     + (" The card has vague terms: get a precise clarification first (th_task update_card clarification=...)." if vague and not t["clarification"] else ""))
 
 
@@ -259,7 +259,7 @@ def op_update_card(sid: str, a: dict) -> str:
     t["plan"]["approved"] = False
     t["status"] = "draft"
     save_task(t)
-    return _ok(card=card_text(t), next="Card changed: the user must approve it again with /approve.")
+    return _ok(card=card_text(t), next="Card changed: the user must approve it again with /agree.")
 
 
 def op_set_plan(sid: str, a: dict) -> str:
@@ -281,7 +281,7 @@ def op_set_plan(sid: str, a: dict) -> str:
     t["plan"] = {"steps": steps, "approved": False}
     t["current_step"] = None
     save_task(t)
-    return _ok(plan=card_text(t), next="Show the plan to the user in Arabic and ask them to type /approve.")
+    return _ok(plan=card_text(t), next="Show the plan to the user in Arabic and ask them to type /agree.")
 
 
 def op_start_step(sid: str, a: dict) -> str:
@@ -290,7 +290,7 @@ def op_start_step(sid: str, a: dict) -> str:
     if not t:
         return _err("no active task")
     if not t.get("card_approved") or not t["plan"].get("approved"):
-        return _err("card and plan must both be approved by the user (/approve) before work starts")
+        return _err("card and plan must both be approved by the user (/agree) before work starts")
     sid_ = a.get("step")
     st = next((x for x in t["plan"]["steps"] if x["id"] == sid_), None)
     if not st:
@@ -456,7 +456,7 @@ TOOL_SCHEMA = {
         "range, sources, mode read_only|edit, rules[], clarification), update_card, set_plan (steps:[{text, kind}], kinds: "
         + ", ".join(STEP_KINDS) + "), start_step(step), done_step(step, note), status, switch(task), pause, "
         "close(summary[, reason_for_open_steps]), resume(task_dir), handoff(notes). Only the USER approves cards and plans "
-        "(they type /approve). Max " + str(policy.load().get('max_tasks_per_session', 2)) + " tasks per session."),
+        "(they type /agree). Max " + str(policy.load().get('max_tasks_per_session', 2)) + " tasks per session."),
     "parameters": {
         "type": "object",
         "properties": {
@@ -507,7 +507,7 @@ def cmd_approve(raw_args: str = "", session_id: str = "", **_: Any) -> str:
         what = "card-done"
     if what in ("", "plan", "all", "الخطة", "الكل") and t["plan"].get("steps") and not t["plan"].get("approved"):
         if not t.get("card_approved"):
-            return "اعتمد البطاقة أولًا: /approve card"
+            return "اعتمد البطاقة أولًا: /agree card"
         t["plan"]["approved"] = True
         t["log"].append({"t": time.strftime("%H:%M"), "user_approved": "plan"})
         out.append(f"✅ اعتُمدت الخطة ({len(t['plan']['steps'])} خطوات).")
@@ -575,7 +575,9 @@ def on_pre_llm_call(session_id: str = "", model: str = "", **_: Any):
         t = _active(s)
         ok, why = policy.check(model)
         lines = [INJECT_HEAD, f"engine: {model} — {'approved' if ok else 'NOT APPROVED: ' + why}",
-                 f"tasks in this session: {len(s['tasks'])}/{_max_tasks()}"]
+                 f"tasks in this session: {len(s['tasks'])}/{_max_tasks()}",
+                 "approval command for cards/plans: the USER types /موافق (or /agree). NOT /approve — that is a "
+                 "different Hermes command. Handoff command: /newchat (or /تسليم)."]
         if t:
             steps = t["plan"].get("steps", [])
             lines += [
@@ -588,7 +590,7 @@ def on_pre_llm_call(session_id: str = "", model: str = "", **_: Any):
                 "BOUNDARIES: do only what this card and its approved plan say. A request outside the deliverable/range/"
                 "locations is a NEW task: don't do it — say so, and either (tasks < max) offer to pause/close this one and "
                 "create a new card, or (tasks = max) ask the user to open a new chat. Never add, skip or change plan steps "
-                "silently: changes need set_plan + the user's /approve. Never invent page contents, files or results.",
+                "silently: changes need set_plan + the user's /agree. Never invent page contents, files or results.",
             ]
             others = [load_task(d) for d in s["tasks"] if d != s.get("active")]
             if others:
@@ -609,12 +611,12 @@ def on_pre_llm_call(session_id: str = "", model: str = "", **_: Any):
 WHATS_NEW_VERSION = "1.2.0"
 WHATS_NEW = (
     "\n\n---\n🆕 **الجديد في الإصدار 1.2.0:**\n"
-    "- لكل مهمة «بطاقة مهمة» وخطة، ولا يبدأ العمل إلا بعد أن تكتب أنت `/approve` (أو `/موافق`).\n"
+    "- لكل مهمة «بطاقة مهمة» وخطة، ولا يبدأ العمل إلا بعد أن تكتب أنت `/agree` (أو `/موافق`).\n"
     "- مهمتان كحد أقصى في المحادثة الواحدة، واحدة في كل مرة. وعند امتلاء نصف ذاكرة المحادثة يُطلب منك الانتقال إلى محادثة جديدة بسطر استئناف جاهز.\n"
     "- المحركات المعتمدة فقط: Claude Opus 5.5 فأعلى، وChatGPT Sol 5.6 فأعلى؛ وغيرها يُحجب ولا يصله أي محتوى.\n"
     "- الرفع والحفظ على المنصة وiLovePDF لا تتم إلا ضمن خطوة معتمدة في الخطة.\n"
     "- تبويب واحد لكل موقع، والتحقق من كل اقتباس في التقرير قبل تسليمه.\n"
-    "- أوامر: `/task` لعرض المهمة الحالية، `/handoff` للانتقال إلى محادثة جديدة."
+    "- أوامر: `/task` لعرض المهمة الحالية، `/newchat` للانتقال إلى محادثة جديدة."
 )
 
 

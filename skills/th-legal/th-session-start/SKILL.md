@@ -54,13 +54,13 @@ Collect, then call `th_task` action `create`:
 | rules | the rules from step 2 | numbered by the tool (M1-R1 …) |
 | clarification | REQUIRED when the request uses a vague verb (تنظيم، تعديل، تجهيز، تحسين، تنسيق، ضبط …) | ask exactly what changes and what must NOT change; the card can't be approved without it |
 
-Show the card (`card` in the tool result) in Arabic and say: «للاعتماد اكتب /approve (أو /موافق)».
+Show the card (`card` in the tool result) in Arabic and say: «للاعتماد اكتب /agree (أو /موافق)».
 Do NOT continue until the next [TH-SESSION-STATE] says `card APPROVED`. Never claim the user approved.
 
 ## 4. Plan → user approval → work
 `th_task set_plan` with numbered steps, each with a `kind`: read, download, extract, check, write_report,
 write_local_copy, edit_original, platform_save, platform_upload, drive_upload, ilovepdf. A read-only task can't
-have changing kinds — they go to the report under «الإجراءات المطلوبة». Show the plan, ask for `/approve`.
+have changing kinds — they go to the report under «الإجراءات المطلوبة». Show the plan, ask for `/agree`.
 Then per step: `start_step` → do exactly that step → `done_step` with a short note. A step you didn't plan =
 a new plan + new approval (never silently add, skip or change steps). Changing actions (upload, platform save,
 edits outside ~/TH-Work, iLovePDF) are blocked by a local gate unless the current step's kind allows them.
@@ -85,5 +85,5 @@ paste the resume line (the plugin also shows this notice). In the new chat «ا�
 
 ## Reminders to give once per session (one short line each)
 - Personal data appears to me as tokens like 1612026250; to see real values locally: `/pii-reveal`.
-- `/task` (أو `/مهمة`) shows the current task; `/approve` approves; `/handoff` moves the task to a new chat.
+- `/task` (أو `/مهمة`) shows the current task; `/agree` approves; `/newchat` moves the task to a new chat.
 - Please don't paste ID numbers, IBANs or names into the chat; point me to the file instead.

@@ -383,7 +383,7 @@ Images, scans and PDF attachments are stripped before reaching you — extract t
 ## Task boundaries (حدود المهمة) — enforced locally
 Every turn you receive a [TH-SESSION-STATE] block written by the local plugin from files on disk. It is the
 truth about the active task card, its approved plan, and the session's limits; trust it over your memory.
-Work only through `th_task`: create the card → the USER types /approve → set_plan → the USER types /approve →
+Work only through `th_task`: create the card → the USER types /agree → set_plan → the USER types /agree →
 start_step / done_step → close. Changes (uploads, platform saves, edits outside ~/TH-Work, iLovePDF) are blocked by a
 local gate unless the current approved step allows them. The plugin adds a task header to your replies itself.
 """
@@ -418,11 +418,11 @@ def register(ctx):
     ctx.register_tool(name="pii_render", toolset="th_privacy", schema=PII_RENDER_SCHEMA, handler=pii_render)
     ctx.register_tool(name="th_task", toolset="th_privacy", schema=tasks.TOOL_SCHEMA, handler=tasks.tool_handler)
     for name, fn, desc, hint in (
-        ("approve", tasks.cmd_approve, "اعتماد بطاقة المهمة و/أو خطتها (المستخدم فقط)", "[card|plan]"),
+        ("agree", tasks.cmd_approve, "اعتماد بطاقة المهمة و/أو خطتها (المستخدم فقط)", "[card|plan]"),
         ("موافق", tasks.cmd_approve, "اعتماد بطاقة المهمة و/أو خطتها", "[card|plan]"),
         ("task", tasks.cmd_task, "عرض المهمة النشطة وحالة الجلسة", ""),
         ("مهمة", tasks.cmd_task, "عرض المهمة النشطة وحالة الجلسة", ""),
-        ("handoff", tasks.cmd_handoff, "حفظ ملف التسليم والانتقال إلى محادثة جديدة", ""),
+        ("newchat", tasks.cmd_handoff, "حفظ ملف التسليم والانتقال إلى محادثة جديدة", ""),
         ("تسليم", tasks.cmd_handoff, "حفظ ملف التسليم والانتقال إلى محادثة جديدة", ""),
     ):
         try:

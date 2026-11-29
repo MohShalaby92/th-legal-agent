@@ -8,7 +8,7 @@ engine obeying its instructions. Reading is never blocked.
 A call that would **change** something runs only when all of these hold:
 1. there is an active task in this chat (`th_task create`);
 2. the task mode is `edit` (a `read_only` task blocks every change);
-3. the user typed `/approve` for the card **and** for the plan (the engine can't approve: `/approve` is a
+3. the user typed `/agree` for the card **and** for the plan (the engine can't approve: `/agree` is a
    slash command handled locally, never by the model);
 4. a plan step is in progress (`start_step`), and its `kind` allows that action.
 

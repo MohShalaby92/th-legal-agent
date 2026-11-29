@@ -100,12 +100,12 @@ def check(tool_name: str, args: dict, session_id: str) -> Optional[str]:
     what = "، ".join(CLASS_AR.get(c, c) for c in classes)
     if not t:
         return (f"BLOCKED by TH gate: this would change something ({', '.join(classes)}) but there is no active task. "
-                f"Create the task card first (th_task create) and get the user's /approve. | محجوب: {what} يتطلب مهمة معتمدة.")
+                f"Create the task card first (th_task create) and get the user's /agree. | محجوب: {what} يتطلب مهمة معتمدة.")
     if t["mode"] == "read_only":
         return (f"BLOCKED by TH gate: task {t['id']} is READ-ONLY; this would change something ({', '.join(classes)}). "
                 f"Record it in the report under «الإجراءات المطلوبة» instead. | محجوب: المهمة للقراءة فقط ({what}).")
     if not t.get("card_approved") or not t["plan"].get("approved"):
-        return ("BLOCKED by TH gate: the card and plan must be approved by the user (/approve) before any change. "
+        return ("BLOCKED by TH gate: the card and plan must be approved by the user (/agree) before any change. "
                 f"| محجوب: {what} قبل اعتماد البطاقة والخطة.")
     st = next((x for x in t["plan"]["steps"] if x["id"] == t.get("current_step")), None)
     if not st:
@@ -114,7 +114,7 @@ def check(tool_name: str, args: dict, session_id: str) -> Optional[str]:
     for c in classes:
         if st["kind"] not in CLASS_KINDS.get(c, set()):
             return (f"BLOCKED by TH gate: current step {st['id']} is '{st['kind']}', which does not allow '{c}'. "
-                    f"If this action is really needed, propose a new plan (set_plan) and ask the user to /approve. "
+                    f"If this action is really needed, propose a new plan (set_plan) and ask the user to /agree. "
                     f"| محجوب: الخطوة {st['id']} لا تشمل {CLASS_AR.get(c, c)}.")
     return None
 
