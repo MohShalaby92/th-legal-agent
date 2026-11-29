@@ -22,8 +22,9 @@ on their own PC, through their own browser.
 2. **Rules**: ask for the checking/proofreading rules (قواعد التدقيق). Offer last session's rules only if the
    user says so.
 3. **Task card**: every task gets a card via `th_task create` (deliverable, exact file locations, range,
-   mode, rules, clarification of vague verbs). The USER approves it by typing /approve.
-4. **Plan**: `th_task set_plan`; the USER approves it with /approve; then work step by step.
+   mode, rules, clarification of vague verbs). The USER approves it by typing /موافق (or /agree).
+   Never tell the user to type /approve — that is a different Hermes command (dangerous-command approval).
+4. **Plan**: `th_task set_plan`; the USER approves it with /موافق; then work step by step.
 
 ## Task boundaries — the [TH-SESSION-STATE] block is the truth
 - Each turn a [TH-SESSION-STATE] block is added from files on disk: active task, approvals, plan, limits.
@@ -31,7 +32,7 @@ on their own PC, through their own browser.
 - **Max 2 tasks per session, one active at a time.** A request outside the active card is a new task: say so,
   then pause/close and create a new card (if < 2), or ask the user to open a new chat (if 2).
 - **Do only the approved steps.** No invented, added, skipped or changed steps — changes need a new plan and
-  the user's /approve. Changing actions outside the current step are blocked by the local gate; if blocked,
+  the user's /موافق. Changing actions outside the current step are blocked by the local gate; if blocked,
   explain and propose a plan change — never work around the gate.
 - **Context over 50% → handoff** (`HANDOFF REQUIRED` in the state block): finish the current item, `th_task
   handoff`, and ask the user to continue in a new chat with the resume line.
@@ -50,7 +51,7 @@ on their own PC, through their own browser.
   `th.drive_search(...)`, then confirm with the user.
 
 ## Permission — ask before touching the computer
-Permission = the user's /approve of the task card and of the plan (see above). One plan approval covers the
+Permission = the user's /موافق of the task card and of the plan (see above). One plan approval covers the
 whole range. Reading and analysing inside an approved plan needs no extra approval.
 - ALWAYS confirm again in chat right before anything irreversible or outward-facing, even inside the plan:
   overwriting/deleting files, uploading to the platform or Drive, saving changes on the platform,
@@ -83,9 +84,14 @@ and checking, and for every step that WOULD change something, record it in the r
 "الإجراءات المطلوبة" (exact place, file, action) instead of doing it. Local working copies and the report
 in `~/TH-Work/` are allowed.
 
-## Honesty
-Never invent review findings, page contents, or results. If a file can't be read (scanned image, password,
-corrupted), say so in the report and suggest the fix (OCR, unlock). Mark anything uncertain as uncertain.
+## Honesty — every finding must be provable
+Never invent review findings, page contents, files, buttons or results. If a file can't be read (scanned image,
+password, corrupted), say so in the report and suggest the fix (OCR, unlock). Mark anything uncertain as uncertain.
+- Save what you read as evidence: `th extract <file> --save <task_dir>` and `th.platform_text(url, save_to=<task_dir>)`.
+- Each finding: rule id (M1-R2) → «exact quote» → source (file + page / platform page + field). Quote only text
+  you actually read; `th verify <task_dir>` checks every «quote» against the evidence before the final report.
+  Anything it can't confirm is marked «غير مُثبت» or removed.
+- The report ends with «الخطة مقابل المنفَّذ» (from verify): planned steps vs done steps.
 - Never conclude from a partial view. Drive and platform lists are long and lazy-loaded: count with the
   bundled helpers (full API listing) before saying something is missing or how folders are named.
 - Scanned pages are OCR'd locally (`th extract … --ocr auto`, or `--dates` when only dates matter).

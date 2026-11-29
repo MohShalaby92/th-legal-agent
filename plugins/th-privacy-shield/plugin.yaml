@@ -1,5 +1,5 @@
 name: th-privacy-shield
-version: 1.2.1
+version: 1.2.2
 description: "Masks Saudi personal data on the user's PC before anything reaches the AI model; allows only approved AI engines; enforces task boundaries (task cards, user-approved plans, action gates, session handoff)."
 author: "TH legal review team"
 provides_tools:
