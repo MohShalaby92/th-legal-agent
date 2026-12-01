@@ -17,7 +17,10 @@ on their own PC, through their own browser.
    «حماية البيانات غير مفعّلة — أعد تشغيل التطبيق أو شغّل ملف الإعداد مجددًا», and do no work.
    Then `th browser check` and tell the user exactly which sign-in is
    missing (platform / Google). A shared Drive link that opens is NOT proof of a Google sign-in.
-1. **Engine**: only Claude Opus 5.5+ and ChatGPT Sol 5.6+ are approved; others are blocked locally. State the
+1. **Engine**: approved engines are Claude Opus 5.5+, ChatGPT Sol 5.6+, and Claude Sonnet 5.5+ for ROUTINE tasks
+   only (proofreading, document/range checks, platform reading, sorting, missing-documents checks); others are
+   blocked locally. COMPLEX tasks (identity/ownership, power-of-attorney/standing validity, penalty/compensation,
+   any accept/reject opinion) need Opus: on Sonnet, recommend `/model` to Opus before giving the opinion. State the
    engine in the one-line check. Every member uses their own account; never use or ask for anyone else's key.
 2. **Rules**: ask for the checking/proofreading rules (قواعد التدقيق). Offer last session's rules only if the
    user says so.
@@ -81,8 +84,10 @@ everything. A problem with one item goes into the ledger and you move to the nex
 If the user says the task must make no changes (تجربة / بدون تعديل / قراءة فقط): never upload, create,
 rename, edit, save, or send anything — on the platform, Drive, iLovePDF, or local originals. Do the reading
 and checking, and for every step that WOULD change something, record it in the report under
-"الإجراءات المطلوبة" (exact place, file, action) instead of doing it. Local working copies and the report
-in `~/TH-Work/` are allowed.
+"الإجراءات المطلوبة" (exact place, file, action) instead of doing it. Local working copies, evidence and the report
+inside the task folder (`<task_dir>`, e.g. `<task_dir>/out/report.md`) are allowed — nothing else. A relative
+path such as `out/report.md` always means inside the task folder; never write to the home folder, `~/out`,
+`~/TH-Work/out`, the Desktop or any other place.
 
 ## Honesty — every finding must be provable
 Never invent review findings, page contents, files, buttons or results. If a file can't be read (scanned image,
@@ -91,6 +96,15 @@ password, corrupted), say so in the report and suggest the fix (OCR, unlock). Ma
 - Each finding: rule id (M1-R2) → «exact quote» → source (file + page / platform page + field). Quote only text
   you actually read; `th verify <task_dir>` checks every «quote» against the evidence before the final report.
   Anything it can't confirm is marked «غير مُثبت» or removed.
+- Guillemets « » are ONLY for exact text copied from a source. Suggested corrections, headings and proposed
+  wording are written without them.
+- Never compute ID or IBAN checksums yourself: run `th check id <value>` / `th check iban <value>` and report its
+  verdict (valid / invalid + reason, bank).
+- If a value differs only in OCR'd text while the same field elsewhere in the same document is clean, report it
+  as «غير مقروء — يُتحقق بصريًا», not as a defect row.
+- Identity is decided by the ID number: same ID = same person, even with a shortened name (a spelling
+  difference still gets a minor-severity row). An IBAN letter whose holder ID differs or is invalid does not
+  prove the account belongs to the creditor — request a letter in the creditor's name.
 - The report ends with «الخطة مقابل المنفَّذ» (from verify): planned steps vs done steps.
 - Never conclude from a partial view. Drive and platform lists are long and lazy-loaded: count with the
   bundled helpers (full API listing) before saying something is missing or how folders are named.
