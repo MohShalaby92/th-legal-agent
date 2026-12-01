@@ -59,6 +59,58 @@ def _in_work(path: str) -> bool:
     return any(p == r or p.startswith(r + os.sep) for r in _work_paths())
 
 
+# Terminal commands that WRITE files (copy, mkdir, redirection ...). Only explicit absolute / home-based targets are
+# judged; relative paths and paths built from shell variables (e.g. "$T/out") are left alone (cwd/value unknown).
+COPY_CMD = re.compile(r"^(?:cp|copy|xcopy|robocopy|install|rsync|copy-item|cpi|move-item)$", re.I)
+CREATE_CMD = re.compile(r"^(?:mkdir|md|touch|tee|new-item|ni|out-file|set-content|add-content)$", re.I)
+_TOKEN = re.compile(r'"([^"]*)"|\'([^\']*)\'|(\S+)')
+_SEGMENT_SPLIT = re.compile(r"&&|\|\||;|\||\n")
+_REDIRECT = re.compile(r'(?<![0-9&])>>?\s*("[^"]*"|\'[^\']*\'|[^\s;&|]+)')
+
+
+def _explicit_path(tok: str) -> Optional[str]:
+    """Absolute or home-based path in a shell token -> native path; None when not explicit."""
+    t = tok.strip().strip('"').strip("'")
+    home = str(Path.home())
+    for pre in ("~/", "~\\", "$HOME/", "${HOME}/", "$HOME\\", "%USERPROFILE%\\", "%USERPROFILE%/", "$env:USERPROFILE\\",
+                "$env:USERPROFILE/"):
+        if t.startswith(pre):
+            return os.path.join(home, t[len(pre):])
+    if t in ("~", "$HOME", "${HOME}", "%USERPROFILE%"):
+        return home
+    m = re.match(r"^/([a-zA-Z])(/.*)?$", t)  # MSYS /c/Users/...
+    if m and os.name == "nt":
+        return m.group(1).upper() + ":" + (m.group(2) or "/")
+    if re.match(r"^[a-zA-Z]:[\\/]", t) or (t.startswith("/") and os.name != "nt"):
+        return t
+    return None
+
+
+def terminal_write_targets(cmd: str) -> list[str]:
+    """Explicit destination paths that a terminal command writes to (copy targets, created dirs/files, redirects)."""
+    out: list[str] = []
+    for m in _REDIRECT.finditer(cmd):
+        tgt = m.group(1).strip('"').strip("'")
+        if tgt.lower() in ("/dev/null", "nul", "$null") or tgt.startswith("&"):
+            continue
+        pth = _explicit_path(tgt)
+        if pth:
+            out.append(pth)
+    for seg in _SEGMENT_SPLIT.split(cmd):
+        toks = [next(g for g in m.groups() if g is not None) for m in _TOKEN.finditer(seg)]
+        if not toks:
+            continue
+        verb = toks[0].lower()
+        args = [x for x in toks[1:] if not x.startswith("-") and not (x.startswith("/") and len(x) <= 4)]
+        if COPY_CMD.match(verb) and args:
+            pth = _explicit_path(args[-1])
+            if pth:
+                out.append(pth)
+        elif CREATE_CMD.match(verb):
+            out += [x for x in (_explicit_path(a) for a in args) if x]
+    return out
+
+
 def classify(tool_name: str, args: dict) -> list[str]:
     a = args or {}
     if tool_name == "browser_exec":
@@ -78,6 +130,8 @@ def classify(tool_name: str, args: dict) -> list[str]:
         cmd = str(a.get("command") or "")
         if DESTRUCTIVE_CMD.search(cmd) and "TH-Work" not in cmd:
             return ["local_destructive"]
+        if any(not _in_work(pth) for pth in terminal_write_targets(cmd)):
+            return ["local_write"]
     return []
 
 

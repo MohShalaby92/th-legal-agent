@@ -26,6 +26,9 @@ _BIDI = "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 _JSON_ESC = re.compile(r"\\u(06[0-9a-fA-F]{2}|0[eE][0-9a-fA-F]{2}|[fF][bBcCdDeE][0-9a-fA-F]{2}|20[0-6][0-9a-fA-F])")
 
 
+_JSON_CTRL_ESC = re.compile(r'\\+[nrt"/]?')
+
+
 def prepare(text: str) -> str:
     """Decode JSON-escaped Arabic (\\u0645...) and fold presentation forms into base letters."""
     if "\\u" in text:
@@ -95,6 +98,31 @@ def iban_ok(raw: str) -> bool:
     return int(num) % 97 == 1
 
 
+def iban_canonical(raw: str) -> tuple[str, str]:
+    """(canonical SA IBAN, note). Folds digits/bidi/separators. Recognises two extraction artefacts:
+    'rtl-reversed' (OCR of right-to-left text: digit groups first, 'SA..' last) and 'no-prefix'
+    (22 digits without 'SA'); 'prefix-misread' (24 digits whose first two stand for 'SA')."""
+    dv = digits_view(raw)
+    s = re.sub(rf"[\s\-\.{_BIDI}]", "", dv).upper()
+    if s.startswith("SA"):
+        return s, ""
+    m = re.fullmatch(r"(\d+)SA(\d{2})", s)
+    if m:
+        groups = re.findall(r"\d+", dv.upper().split("SA")[0])
+        rev = "SA" + m.group(2) + "".join(reversed(groups))
+        fwd = "SA" + m.group(2) + m.group(1)
+        if not iban_ok(rev) and iban_ok(fwd):
+            return fwd, "rtl-reversed"
+        return rev, "rtl-reversed"
+    if s.isdigit() and len(s) == 22:
+        return "SA" + s, "no-prefix"
+    if s.isdigit() and len(s) == 24 and iban_ok("SA" + s[2:]):
+        return "SA" + s[2:], "prefix-misread"
+    if s.isdigit():
+        return s, "no-prefix"
+    return s, ""
+
+
 SA_BANKS = {
     "10": "SNB", "20": "Riyad", "30": "ANB", "45": "SAB", "55": "BSF", "60": "AlJazira",
     "65": "SAIB", "80": "AlRajhi", "05": "Alinma", "15": "AlBilad",
@@ -124,6 +152,13 @@ NAME_STOP = set(
     ويسكن ويقيم يسكن يقيم المولود المولودة مواليد ومقره مقره ومقرها صاحب صاحبة الهاتف جوال الجوال
     عنوانه عنوانها والمقيم والساكن ضد بشأن بخصوص والمدعى والمدعي وكيل وكيله وكيلها المحامي و""".split()
 )
+# [1.3.1] report/verdict words that follow a label in the agent's own reports ("<creditor-name label>: matching ..."):
+# never part of a name. Without them the label rule tagged ordinary sentences as NAME and the agent kept rewriting
+# its report to remove a "name" that was not there (eval: 20+ rewrite loops, 2.6x cost).
+NAME_STOP |= set(
+    """لا غير متطابق متطابقة مطابق مطابقة تطابق يتطابق يطابق مختلف مختلفة يختلف اختلاف الرمز رمز المحجوب
+    واحد نفسه ذاته صحيح صحيحة ورد وارد مكتوب""".split()
+)
 HONORIFICS = (
     "السيد|السيدة|السيده|المواطن|المواطنة|المواطنه|المقيم|المقيمة|الشيخ|الشيخة|المرحوم|المرحومة|"
     "المتوفى|المتوفاة|الأستاذ|الأستاذة|الاستاذ|الاستاذة|الدكتور|الدكتورة|المهندس|المهندسة|"
@@ -147,6 +182,11 @@ RE_PHONE = re.compile(
 RE_PHONE_966 = re.compile(rf"(?<![\d])966{GAP}?5(?:{GAP}?\d){{8}}(?!\d)")
 RE_TEN = re.compile(r"(?<!\d)\d{10}(?!\d)")
 RE_LONGNUM = re.compile(r"(?<![\d,.])\d{8,}(?![\d,.]\d)")
+# IBAN-like digit runs WITHOUT a leading "SA": OCR of right-to-left text puts "SA03" after the digit groups,
+# and some documents omit the prefix. Masked as IBAN when "SA.." follows or an IBAN/account label precedes.
+IBAN_CTX = re.compile(r"آيبان|ايبان|إيبان|أيبان|IBAN|حساب|المصرفي|البنكي|account", re.I)
+RE_DIGIT_GROUPS = re.compile(rf"(?<![\dA-Za-z])\d+(?:[ \t\u00a0\-{_BIDI}]{{1,3}}\d+)*(?![\dA-Za-z])")
+RE_SA_TAIL = re.compile(rf"[ \t\u00a0{_BIDI}]{{0,4}}SA[ \t\u00a0{_BIDI}]?\d{{2}}(?![\dA-Za-z])", re.I)
 # Technical identifiers that merely CONTAIN digit runs (hashes, UUIDs, session/model ids, timestamps):
 # not personal data, and masking them only confuses the model.
 RE_TECH_HEX = re.compile(r"(?<![0-9A-Za-z])(?=[0-9a-fA-F-]*[a-fA-F])(?=[0-9a-fA-F-]*\d)[0-9a-fA-F][0-9a-fA-F-]{15,}(?![0-9A-Za-z])")
@@ -224,6 +264,36 @@ def _load_lexicon():
 
 LEX_STRONG, LEX_WEAK = _load_lexicon()
 LEX_ALL = LEX_STRONG | LEX_WEAK
+
+
+def _load_common_words() -> set[str]:
+    """Ordinary words/phrases that must never be tagged as a NAME (common_words_ar.txt, normalised)."""
+    import os
+    out: set[str] = set()
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "common_words_ar.txt")
+    try:
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if line and not line.startswith("#"):
+                out.add(norm_arabic_name(line))
+    except OSError:
+        pass
+    return out
+
+
+COMMON_WORDS = _load_common_words()
+_LABEL_WORDS = set((ROLE_LABELS + "|" + HONORIFICS).replace("|", " ").split())
+
+
+def not_a_name(val: str) -> bool:
+    """True when a NAME candidate is only ordinary words: a listed common word/phrase, or nothing but
+    role labels / honorifics / stop words (e.g. a label captured after another label)."""
+    words = val.split()
+    if not words:
+        return True
+    if norm_arabic_name(val) in COMMON_WORDS:
+        return True
+    return all(w in _LABEL_WORDS or w in NAME_STOP for w in words)
 CONNECTORS = {"بن", "بنت", "ابن", "ابنه", "ابو", "ام", "ال"}  # normalised forms ("آل" -> "ال")
 COMMON_TRAIL_STOP = set(norm_arabic_name(w) for w in """
     المذكور المذكوره المدعي المدعيه المدعى المدين الدائن المحكمه الشركه المؤسسه الوكيل الموكل المحامي
@@ -299,7 +369,22 @@ def find_lexicon_names(text: str) -> list[tuple[int, int]]:
     return spans
 
 
-def find_spans(text: str, known_names: list[str]) -> list[Span]:
+def _iban_reading(digits: str) -> bool:
+    """[1.3.1] A bare 22/24-digit run that IS a valid Saudi IBAN reading (no prefix, misread prefix, or RTL-reversed
+    4-digit groups): mask it even without an IBAN label nearby."""
+    if len(digits) == 22 and iban_ok("SA" + digits):
+        return True
+    if len(digits) == 24 and iban_ok("SA" + digits[2:]):
+        return True
+    if len(digits) in (22, 24) and len(digits) % 2 == 0:
+        g = [digits[i:i + 4] for i in range(0, len(digits), 4)]
+        r = "".join(reversed(g))
+        return (len(r) == 24 and (iban_ok("SA" + r[2:]) or iban_ok("SA" + r[-2:] + r[:22]))) or \
+            (len(r) == 22 and iban_ok("SA" + r))
+    return False
+
+
+def find_spans(text: str, known_names: list[str], known_ibans: frozenset = frozenset()) -> list[Span]:
     dv = digits_view(text)
     spans: list[Span] = []
     add = spans.append
@@ -310,6 +395,21 @@ def find_spans(text: str, known_names: list[str]) -> list[Span]:
         add(Span(m.start(), m.end(), "EMAIL", text[m.start():m.end()], 90))
     for m in RE_IBAN.finditer(dv):
         add(Span(m.start(), m.end(), "IBAN", text[m.start():m.end()], 95))
+    for m in RE_DIGIT_GROUPS.finditer(dv):
+        nd = sum(c.isdigit() for c in m.group(0))
+        if not 18 <= nd <= 26:
+            continue
+        a, b = m.start(), m.end()
+        tail = RE_SA_TAIL.match(dv, b)
+        if tail:
+            b = tail.end()
+        elif not IBAN_CTX.search(dv[max(0, a - 40):a]):
+            # [1.3.1] no label nearby: still an IBAN when the vault already holds this value (e.g. a restored token
+            # echoed back by a terminal command) or the digits are a valid IBAN reading (v1.3.1 eval leak)
+            dg = only_digits(m.group(0))
+            if dg not in known_ibans and not _iban_reading(dg):
+                continue
+        add(Span(a, b, "IBAN", text[a:b], 94))
     for m in RE_SHORTADDR.finditer(dv):
         add(Span(m.start(), m.end(), "SHORTADDR", text[m.start():m.end()], 70))
     for rx, cat in ((RE_PASSPORT, "PASSPORT"), (RE_BLDG, "BLDG"), (RE_POSTAL, "POSTAL"), (RE_ADDNUM, "ADDNUM")):
@@ -352,12 +452,14 @@ def find_spans(text: str, known_names: list[str]) -> list[Span]:
         add(Span(m.start(1), m.end(1), "NAME", m.group(1), 60))
     # every name already known to the vault, in any spelling variant
     for name in known_names:
+        if not_a_name(name):
+            continue
         rx = _variant_regex(name)
         if rx is None:
             continue
         for m in rx.finditer(text):
             add(Span(m.start(), m.end(), "NAME", m.group(0), 64))
-    return spans
+    return [s for s in spans if not (s.cat == "NAME" and not_a_name(s.raw))]
 
 
 _VARIANT_CACHE: dict[str, Optional[re.Pattern]] = {}
@@ -418,14 +520,19 @@ def validate(cat: str, raw: str, ctx: str = "") -> tuple[str, list[str]]:
     if cat == "CR":
         return ("ok" if len(d) == 10 else "BAD:length"), hints
     if cat == "IBAN":
-        s = re.sub(r"[\s\-\.]", "", digits_view(raw)).upper()
+        s, note = iban_canonical(raw)
+        if note == "prefix-misread":
+            hints.append(note)
         if len(s) != 24:
             return f"BAD:length={len(s)}", hints
         if s[4:6] in SA_BANKS:
             hints.append(f"bank={SA_BANKS[s[4:6]]}")
         else:
             hints.append(f"bankcode={s[4:6]}")
-        return ("ok" if iban_ok(s) else "BAD:checksum"), hints
+        good = iban_ok(s)
+        if note == "no-prefix":
+            return ("BAD:no-prefix" if good else "BAD:checksum"), hints
+        return ("ok" if good else "BAD:checksum"), hints
     if cat == "PHONE":
         local = d
         if local.startswith("00966"):
@@ -493,7 +600,12 @@ def _key(cat: str, raw: str) -> str:
         return cat + ":" + re.sub(r"\s+", " ", _HARAKAT.sub("", raw)).strip()
     if cat == "EMAIL":
         return cat + ":" + raw.lower()
-    if cat in ("IBAN", "SHORTADDR", "PASSPORT"):
+    if cat == "IBAN":
+        c, note = iban_canonical(raw)
+        # a value written without its "SA" prefix is a different (defective) spelling -> own token, "≈" hint;
+        # an RTL-reversed OCR reading is the SAME value -> same token
+        return cat + ":" + c + (f"#{note}" if note in ("no-prefix", "prefix-misread") else "")
+    if cat in ("SHORTADDR", "PASSPORT"):
         return cat + ":" + re.sub(r"[\s\-\.]", "", digits_view(raw)).upper()
     return cat + ":" + only_digits(raw)
 
@@ -547,6 +659,13 @@ class Vault:
             "counters": self.counters,
         }
 
+    def known_ibans(self) -> frozenset:
+        """Digits of every IBAN value in the vault (so the same value is masked wherever it reappears)."""
+        with self._lock:
+            self._refresh_if_changed()
+            return frozenset(only_digits(e.raw) for e in self.by_tid.values()
+                             if e.cat == "IBAN" and len(only_digits(e.raw)) >= 18)
+
     def known_names(self) -> list[str]:
         with self._lock:
             self._refresh_if_changed()
@@ -579,6 +698,9 @@ class Vault:
                 if e.cat not in same_family:
                     continue
                 ed = e.key.split(":", 1)[1]
+                if cat == "IBAN" and ed != d and ed.split("#")[0] == d.split("#")[0]:
+                    out.append(f"≈{e.tid}")  # same account number, written with/without the SA prefix
+                    continue
                 if ed != d and len(ed) == len(d) and levenshtein(ed, d, 2) <= 2:
                     out.append(f"~{e.tid}")
                 elif ed != d and abs(len(ed) - len(d)) == 1 and levenshtein(ed, d, 1) <= 1:
@@ -645,8 +767,12 @@ def mask_text(text: str, vault: Vault) -> str:
     if not text or not isinstance(text, str):
         return text
     text = prepare(text)
+    # Detect on a same-length view where JSON escapes (backslash + n/r/t/quote/slash) are blanked:
+    # in a serialised tool result the letter of an escaped newline otherwise sticks to the next
+    # word, hiding IBANs, IDs and names from the boundary-anchored patterns.
+    det = _JSON_CTRL_ESC.sub(lambda m: " " * len(m.group(0)), text) if "\\" in text else text
     # protect existing tokens from being re-detected
-    spans = resolve(find_spans(text, vault.known_names()))
+    spans = resolve(find_spans(det, vault.known_names(), vault.known_ibans()))
     if not spans:
         return text
     tok_ranges = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]

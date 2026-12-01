@@ -1,4 +1,4 @@
-# TH action gates — what is enforced locally (v1.2.0)
+# TH action gates — what is enforced locally (v1.3.0)
 
 The gates run on the member's PC in the privacy plugin (`plugins/th-privacy-shield/gates.py`, Hermes
 `pre_tool_call` hook), **after** tokens are restored and **before** the tool runs. They don't depend on the AI
@@ -24,15 +24,25 @@ propose a plan change if the action is really needed.
 | `http_write` | `fetch`/XHR with `method: POST/PUT/PATCH/DELETE` | platform / Drive / iLovePDF changing kinds |
 | `form_submit` | `.submit()`, `requestSubmit(` | platform / Drive / iLovePDF changing kinds |
 | `drive_write` | Drive upload endpoint, Drive `PATCH`/`DELETE`/trash, `files.update/delete/create(` | `drive_upload` |
-| `local_write` | `write_file` / `patch` outside `~/TH-Work`, `%LOCALAPPDATA%\TH-Legal`, Hermes cache, Temp | `write_local_copy`, `edit_original` |
+| `local_write` | `write_file` / `patch` outside `~/TH-Work`, `%LOCALAPPDATA%\TH-Legal`, Hermes cache, Temp; since 1.3.1 also terminal copy/mkdir/tee/redirect (`cp`, `copy`, `Copy-Item`, `mkdir`, `>`, `tee`, `Out-File` ...) whose explicit target (absolute, `~`, `$HOME`, `%USERPROFILE%`) is outside those folders | `write_local_copy`, `edit_original` |
 | `local_destructive` | terminal `rm/del/mv/move/ren/rename/rmdir`, `Remove-Item`, `os.remove`, `shutil.move/rmtree`, `.unlink(`, `.rename(`, `.replace(` — unless the command is inside `TH-Work` | `edit_original` |
 | `raw_input` | `click_at_xy`, `Input.dispatch*`, `Input.insertText`, `fill_input(`, browser click/type tools | blocked in `read_only` tasks only |
 
 ## Engine gate (separate, in the `llm_request` middleware)
-Only Claude Opus ≥ 5.5 and ChatGPT Sol ≥ 5.6 (`policy.json`). For any other model the request is replaced by a
+Only Claude Opus ≥ 5.5, ChatGPT Sol ≥ 5.6 and (since 1.3.0) Claude Sonnet ≥ 5.5 (`policy.json`). For any other model the request is replaced by a
 content-free one that only prints the Arabic block notice, so the engine receives **no** document text. The same
 check covers auxiliary calls (compression, titles). Unknown model names are rejected.
 
+### Split policy (1.3.0) — advice, not a block
+Claude Sonnet is marked `"routine_only": true` in `policy.json`. Every task card has `task_type` (`routine`:
+proofreading, document/range checks, platform reading, sorting, missing-documents checks; `complex`: identity/ownership,
+power-of-attorney/standing validity, penalty/compensation, any accept/reject opinion; missing → `complex`). The
+per-turn state block then tells the engine:
+* Sonnet + complex task → `ENGINE ADVICE`: recommend switching to Claude Opus (`/model`) before any opinion;
+* Sonnet with no task yet → `ENGINE NOTE` (routine only, set `task_type`);
+* Opus + routine task → optional `ENGINE TIP` (Sonnet is approved and cheaper).
+The user decides; the switch keeps the task state. Engines that match no family (e.g. Sonnet < 5.5, Haiku, `-mini`)
+are still refused by the engine gate.
 ## Task limits (in `tasks.py`)
 * max **2 tasks per chat** (`policy.json` → `max_tasks_per_session`), one active at a time;
 * when the context passes **50 %** (`handoff_context_ratio`), the session goes into handoff: no new tasks, a

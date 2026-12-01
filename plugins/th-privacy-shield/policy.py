@@ -43,9 +43,34 @@ def check(model: str) -> tuple[bool, str]:
     return False, "not an approved engine family"
 
 
+def tier(model: str) -> str:
+    """'full' (any task), 'routine' (approved for routine tasks only) or '' (not approved)."""
+    ok, _why = check(model)
+    if not ok:
+        return ""
+    name = (model or "").strip().lower()
+    for fam in load().get("families", []):
+        if re.search(fam["pattern"], name):
+            return "routine" if fam.get("routine_only") else "full"
+    return ""
+
+
+def family_name(model: str) -> str:
+    name = (model or "").strip().lower()
+    for fam in load().get("families", []):
+        if re.search(fam["pattern"], name):
+            return fam["name"]
+    return model or "?"
+
+
+def full_tier_list() -> str:
+    return " / ".join(f"{f['name']} {f['min'][0]}.{f['min'][1]}+" for f in load().get("families", []) if not f.get("routine_only"))
+
+
 def approved_list_ar() -> str:
     fams = load().get("families", [])
-    return " أو ".join(f"{f['name']} {f['min'][0]}.{f['min'][1]} فأعلى" for f in fams)
+    return " أو ".join(f"{f['name']} {f['min'][0]}.{f['min'][1]} فأعلى" + (" (للمهام الروتينية)" if f.get("routine_only") else "")
+                       for f in fams)
 
 
 def blocked_message(model: str) -> str:

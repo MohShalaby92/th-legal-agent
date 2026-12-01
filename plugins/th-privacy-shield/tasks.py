@@ -35,6 +35,11 @@ WRITE_KINDS = {"write_local_copy", "edit_original", "platform_save", "platform_u
 VAGUE = ["تنظيم", "نظم", "ترتيب", "رتب", "تجهيز", "جهز", "معالجة", "عالج", "تعديل", "عدل", "تحسين", "حسن",
          "إصلاح", "اصلاح", "اصلح", "تنسيق", "نسق", "ضبط", "اضبط", "مراجعة عامة", "تحديث", "حدث"]
 MODE_AR = {"read_only": "قراءة فقط", "edit": "تعديل مسموح"}
+TASK_TYPES = {"routine": "روتينية", "complex": "مركّبة (تتضمن رأيًا قانونيًا)"}
+TYPE_GUIDE = (
+    "routine = proofreading, document/range checks, platform reading, sorting/listing, missing-documents checks; "
+    "complex = identity/ownership determinations, power-of-attorney/standing validity, penalty/compensation, "
+    "or ANY accept/reject legal opinion")
 
 
 # ----------------------------------------------------------------------------- paths / io
@@ -145,7 +150,7 @@ def card_text(t: dict) -> str:
         f"# بطاقة المهمة {t['id']} — {t['title']}\n"
         f"- الحالة: {t['status']} · البطاقة: {'معتمدة ✅' if t.get('card_approved') else 'بانتظار موافقة المستخدم (/agree)'}"
         f" · الخطة: {'معتمدة ✅' if t.get('plan', {}).get('approved') else 'غير معتمدة'}\n"
-        f"- الوضع: {MODE_AR.get(t['mode'], t['mode'])}\n"
+        f"- الوضع: {MODE_AR.get(t['mode'], t['mode'])} · نوع المهمة: {TASK_TYPES.get(t.get('task_type') or 'complex')}\n"
         f"- المُخرَج المطلوب (واحد فقط): {t['deliverable']}\n"
         + (f"- توضيح المصطلحات العامة ({'، '.join(vague)}): {t.get('clarification') or '⚠️ مطلوب قبل الاعتماد'}\n" if vague else "")
         + f"- مكان الملفات:\n{locs}\n- النطاق: {t.get('range') or '(غير محدد)'}\n"
@@ -206,6 +211,7 @@ def op_create(sid: str, a: dict) -> str:
                     hint="ask the user for these before creating the card")
     if a["mode"] not in MODE_AR:
         return _err("mode must be read_only or edit")
+    task_type = a.get("task_type") if a.get("task_type") in TASK_TYPES else "complex"
     bad_locs = [x for x in locs if not re.match(r"^(platform|drive|local)\s*:", str(x).strip(), re.I)]
     if bad_locs:
         return _err("each location must start with platform: / drive: / local: and name the exact place", bad=bad_locs)
@@ -224,7 +230,7 @@ def op_create(sid: str, a: dict) -> str:
     t = {
         "id": tid, "dir": str(tdir), "session_id": sid, "title": a["title"].strip(), "deliverable": a["deliverable"].strip(),
         "locations": [str(x).strip() for x in locs], "range": (a.get("range") or "").strip(),
-        "sources": [str(x).strip() for x in (a.get("sources") or [])], "mode": a["mode"],
+        "sources": [str(x).strip() for x in (a.get("sources") or [])], "mode": a["mode"], "task_type": task_type,
         "rules": [{"id": f"{tid}-R{i + 1}", "text": str(r).strip()} for i, r in enumerate(a.get("rules") or []) if str(r).strip()],
         "vague_terms": vague, "clarification": (a.get("clarification") or "").strip(),
         "status": "draft", "card_approved": False, "plan": {"steps": [], "approved": False}, "current_step": None,
@@ -236,7 +242,8 @@ def op_create(sid: str, a: dict) -> str:
     save_session(s)
     return _ok(task=tid, dir=str(tdir), card=card_text(t), vague_terms=vague,
                next="Show the card to the user in Arabic and ask them to type /agree to approve it."
-                    + (" The card has vague terms: get a precise clarification first (th_task update_card clarification=...)." if vague and not t["clarification"] else ""))
+                    + (" The card has vague terms: get a precise clarification first (th_task update_card clarification=...)." if vague and not t["clarification"] else "")
+                    + ("" if a.get("task_type") in TASK_TYPES else " task_type was not given, so it is 'complex'; correct it with update_card task_type=routine if it is routine (" + TYPE_GUIDE + ")."))
 
 
 def op_update_card(sid: str, a: dict) -> str:
@@ -255,6 +262,8 @@ def op_update_card(sid: str, a: dict) -> str:
         t["rules"] = [{"id": f"{t['id']}-R{i + 1}", "text": str(r).strip()} for i, r in enumerate(a["rules"]) if str(r).strip()]
     if a.get("mode") in MODE_AR:
         t["mode"] = a["mode"]
+    if a.get("task_type") in TASK_TYPES:
+        t["task_type"] = a["task_type"]
     t["card_approved"] = False
     t["plan"]["approved"] = False
     t["status"] = "draft"
@@ -453,7 +462,7 @@ TOOL_SCHEMA = {
     "description": (
         "Task boundaries for this session (TH review team). EVERY piece of work belongs to a task card. "
         "Actions: create (new card: title, deliverable — ONE output, locations — each 'platform:/drive:/local:' + exact place, "
-        "range, sources, mode read_only|edit, rules[], clarification), update_card, set_plan (steps:[{text, kind}], kinds: "
+        "range, sources, mode read_only|edit, task_type routine|complex (" + TYPE_GUIDE + "), rules[], clarification), update_card, set_plan (steps:[{text, kind}], kinds: "
         + ", ".join(STEP_KINDS) + "), start_step(step), done_step(step, note), status, switch(task), pause, "
         "close(summary[, reason_for_open_steps]), resume(task_dir), handoff(notes). Only the USER approves cards and plans "
         "(they type /agree). Max " + str(policy.load().get('max_tasks_per_session', 2)) + " tasks per session."),
@@ -465,6 +474,7 @@ TOOL_SCHEMA = {
             "locations": {"type": "array", "items": {"type": "string"}}, "range": {"type": "string"},
             "sources": {"type": "array", "items": {"type": "string"}},
             "mode": {"type": "string", "enum": ["read_only", "edit"]},
+            "task_type": {"type": "string", "enum": list(TASK_TYPES)},
             "rules": {"type": "array", "items": {"type": "string"}}, "clarification": {"type": "string"},
             "steps": {"type": "array", "items": {"type": "object", "properties": {"text": {"type": "string"}, "kind": {"type": "string"}}}},
             "step": {"type": "string"}, "note": {"type": "string"}, "task": {"type": "string"},
@@ -566,6 +576,29 @@ def on_post_api_request(session_id: str = "", usage: Any = None, context_length:
     return None
 
 
+def engine_advice(model: str, t: Optional[dict]) -> list:
+    """Split policy: routine-only engines (e.g. Claude Sonnet) for routine tasks; complex tasks -> recommend a
+    full-tier engine (e.g. Claude Opus) before any opinion. Advice only; unapproved engines are blocked elsewhere."""
+    tier = policy.tier(model)
+    if not tier:
+        return []
+    fam = policy.family_name(model)
+    ttype = (t or {}).get("task_type") or ("complex" if t else "")
+    if tier == "routine":
+        if ttype == "complex":
+            return [f"ENGINE ADVICE: task {t['id']} is COMPLEX, but the current engine ({fam}) is approved for ROUTINE "
+                    "tasks only. BEFORE giving any legal opinion or accept/reject conclusion, recommend in Arabic that "
+                    f"the user switch to {policy.full_tier_list()} with /model (or the model name under the chat box) - "
+                    "the task card, plan and files are kept. Mechanical steps (reading, extraction, listing) may continue. "
+                    "If the user declines, proceed and state in the report which engine produced the opinion."]
+        return [f"ENGINE NOTE: {fam} is approved for ROUTINE tasks only. Set task_type on every card ({TYPE_GUIDE}); "
+                "for a complex task recommend switching to a full-tier engine (/model) before the opinion."]
+    if ttype == "routine":
+        return ["ENGINE TIP (optional, at most once per task): this is a ROUTINE task; Claude Sonnet 5.5+ is approved for "
+                "routine work at about half the cost - you may mention that the user can switch with /model. Do not insist."]
+    return []
+
+
 INJECT_HEAD = "[TH-SESSION-STATE — written by the local TH plugin from files on disk; authoritative over your memory]"
 
 
@@ -581,10 +614,14 @@ def on_pre_llm_call(session_id: str = "", model: str = "", **_: Any):
         if t:
             steps = t["plan"].get("steps", [])
             lines += [
-                f"ACTIVE TASK {t['id']}: {t['title']} | mode: {t['mode']} | card {'APPROVED' if t.get('card_approved') else 'NOT approved'}"
+                f"ACTIVE TASK {t['id']}: {t['title']} | mode: {t['mode']} | type: {t.get('task_type') or 'complex'} | card {'APPROVED' if t.get('card_approved') else 'NOT approved'}"
                 f" | plan {'APPROVED' if t['plan'].get('approved') else 'NOT approved'} | current step: {t.get('current_step') or '-'}",
                 f"deliverable: {t['deliverable']}" + (f" | clarification: {t['clarification']}" if t.get("clarification") else ""),
                 f"locations: {'; '.join(t['locations'])} | range: {t.get('range') or '-'}",
+                f"TASK FOLDER: {t['dir']} - write EVERY file of this task (report, evidence, copies) inside it only. A "
+                "relative path in the request or deliverable (e.g. out/report.md) means <TASK FOLDER>/out/report.md, and "
+                "the final report is <TASK FOLDER>/out/report.md. Never write or copy files to the home folder, the current "
+                "directory, ~/out or ~/TH-Work/out.",
                 "rules: " + "; ".join(f"{r['id']} {r['text']}" for r in t.get("rules", []))[:900],
                 "plan: " + "; ".join(f"{x['id']}[{x['kind']}]{'✓' if x.get('done') else ''} {x['text'][:80]}" for x in steps)[:900],
                 "BOUNDARIES: do only what this card and its approved plan say. A request outside the deliverable/range/"
@@ -599,6 +636,7 @@ def on_pre_llm_call(session_id: str = "", model: str = "", **_: Any):
         else:
             lines.append("NO ACTIVE TASK. Before any work: collect the task details from the user and call th_task create. "
                          "(Session-start checks and questions are fine.)")
+        lines += engine_advice(model, t)
         if s.get("handoff"):
             lines.append("HANDOFF REQUIRED: the session context is over the limit. Do NOT start new steps or items. Finish "
                          "the current item only, save results, call th_task handoff with short notes, then tell the user "
@@ -608,15 +646,14 @@ def on_pre_llm_call(session_id: str = "", model: str = "", **_: Any):
         return None
 
 
-WHATS_NEW_VERSION = "1.2.0"
+WHATS_NEW_VERSION = "1.3.0"
 WHATS_NEW = (
-    "\n\n---\n🆕 **الجديد في الإصدار 1.2.0:**\n"
-    "- لكل مهمة «بطاقة مهمة» وخطة، ولا يبدأ العمل إلا بعد أن تكتب أنت `/agree` (أو `/موافق`).\n"
-    "- مهمتان كحد أقصى في المحادثة الواحدة، واحدة في كل مرة. وعند امتلاء نصف ذاكرة المحادثة يُطلب منك الانتقال إلى محادثة جديدة بسطر استئناف جاهز.\n"
-    "- المحركات المعتمدة فقط: Claude Opus 5.5 فأعلى، وChatGPT Sol 5.6 فأعلى؛ وغيرها يُحجب ولا يصله أي محتوى.\n"
-    "- الرفع والحفظ على المنصة وiLovePDF لا تتم إلا ضمن خطوة معتمدة في الخطة.\n"
-    "- تبويب واحد لكل موقع، والتحقق من كل اقتباس في التقرير قبل تسليمه.\n"
-    "- أوامر: `/task` لعرض المهمة الحالية، `/newchat` للانتقال إلى محادثة جديدة."
+    "\n\n---\n🆕 **الجديد في الإصدار 1.3.0:**\n"
+    "- تُقرأ ملفات PDF من طبقتها النصية مباشرة، ولا تُستعمل القراءة الضوئية إلا للصفحات الممسوحة؛ فتقل الملاحظات غير الصحيحة.\n"
+    "- فحص آلي دقيق لأرقام الهوية والإقامة والآيبان بالأمر `th check`، بدلًا من الحساب اليدوي.\n"
+    "- اعتُمد Claude Sonnet 5.5 فأعلى للمهام الروتينية، وتبقى المهام المركّبة والآراء القانونية على Claude Opus؛ "
+    "وسيقترح عليك المساعد التبديل عند الحاجة.\n"
+    "- ضوابط أوضح للاقتباس، ولتحديد هوية الأطراف برقم الهوية، ولإثبات ملكية الحساب البنكي."
 )
 
 

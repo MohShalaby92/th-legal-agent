@@ -2,8 +2,11 @@
 
   th verify <task_dir> [report.md]
 
-* every quote written as «…» in the report must appear in the task's evidence/*.txt
-  (text saved by `th extract --save <task_dir>` and th_tools.platform_text(..., save_to=task_dir))
+* every quote written as «…» in the report must appear in the task's evidence (evidence/**/*.txt|md,
+  searched recursively; text saved by `th extract --save <task_dir>` and th_tools.platform_text(..., save_to=task_dir)).
+  Quotes are masked with the same privacy masker before comparing (evidence holds tokens; a report may hold
+  real values), and token hints are ignored («NID-3» matches «NID-3|ok»).
+  «» is for verbatim source text only — corrections, headers and proposed wording go without guillemets.
 * every rule id cited (M1-R2 …) must exist on the task card
 * every planned step must be done (or explained)
 Writes out/verify.md and prints a short summary. Unverified quotes must be marked «غير مُثبت» in the report.
@@ -16,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from _thsafe import mask  # noqa: E402
+import masker as M  # noqa: E402  (on sys.path after _thsafe)
 
 _DIG = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
 
@@ -28,6 +32,21 @@ def norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def tok_norm(s: str) -> str:
+    """Privacy tokens compared by id only (hints such as |ok|bank=… may be omitted in a report)."""
+    return TOKEN_RX.sub(lambda m: f"<{m.group(1)}-{m.group(2)}>", s)
+
+
+TOKEN_RX = M.TOKEN_RE  # the masker's own token pattern
+
+
+def evidence_files(tdir: Path) -> list:
+    ev = tdir / "evidence"
+    if not ev.exists():
+        return []
+    return sorted(p for p in ev.rglob("*") if p.is_file() and p.suffix.lower() in (".txt", ".md"))
+
+
 def main():
     a = sys.argv[1:]
     if not a or a[0] in ("-h", "--help"):
@@ -36,7 +55,7 @@ def main():
     tdir = Path(a[0]).expanduser()
     task = json.loads((tdir / "task.json").read_text(encoding="utf-8")) if (tdir / "task.json").exists() else {}
     rep = Path(a[1]).expanduser() if len(a) > 1 else next(
-        (p for p in (tdir / "report.md", tdir / "out" / "report.md") if p.exists()), None)
+        (p for p in (tdir / "out" / "report.md", tdir / "report.md") if p.exists()), None)
     if rep is None:
         cands = sorted((tdir / "out").glob("*.md")) if (tdir / "out").exists() else []
         rep = cands[-1] if cands else None
@@ -44,13 +63,13 @@ def main():
         print("NO REPORT FOUND in the task folder.")
         return
     text = rep.read_text(encoding="utf-8")
-    ev_files = sorted((tdir / "evidence").glob("*.txt")) if (tdir / "evidence").exists() else []
-    corpus = {p.name: norm(p.read_text(encoding="utf-8", errors="ignore")) for p in ev_files}
+    ev_files = evidence_files(tdir)
+    corpus = {str(p.relative_to(tdir)): norm(tok_norm(p.read_text(encoding="utf-8", errors="ignore"))) for p in ev_files}
     quotes = [q.strip() for q in re.findall(r"«([^«»]{6,400})»", text)]
     ok, missing = [], []
     for q in quotes:
-        nq = norm(q)
-        src = next((n for n, c in corpus.items() if nq and nq in c), None)
+        forms = {norm(tok_norm(q)), norm(tok_norm(mask(q)))} - {""}
+        src = next((n for n, c in corpus.items() for f in forms if f in c), None)
         (ok if src else missing).append((q, src))
     rule_ids = {r["id"] for r in task.get("rules", [])}
     cited = set(re.findall(r"\bM\d+-R\d+\b", text))

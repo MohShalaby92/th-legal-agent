@@ -39,6 +39,7 @@ so members must not paste personal data into chat. iLovePDF uploads leave the PC
 python tests/test_masker.py
 python tests/test_plugin.py
 python tests/test_tasks.py
+python tests/test_tools.py
 ```
 
 ## Task boundaries and engine gate (v1.2.0)
@@ -49,6 +50,19 @@ python tests/test_tasks.py
 - `gates.py`: changing actions only inside an approved plan step of the right kind — coverage in `docs/GATES.md`.
 - `th find`, `th verify`, `th session-log`, `th browser tidy`: file search, report-vs-evidence check, real
   masked transcript, closing the agent's tabs.
+
+## Accuracy fixes and split engine policy (v1.3.0)
+- `th extract`: PDF text quality is judged after NFKC (presentation-form Arabic counts as text); OCR runs only on pages
+  without a usable text layer and never replaces a richer text layer.
+- `th check id|iban <value-or-token>`: deterministic Saudi ID/Iqama checksum and IBAN (SA prefix, length, mod-97, bank);
+  prints only `ok`/`BAD:<reason>`. Skills require it instead of model-computed checksums.
+- `th verify`: searches `evidence/**` recursively and masks quotes with the same masker before comparing.
+- Masker: RTL-reversed / prefix-less IBAN digit runs are tokenised (same token for the same account; `BAD:no-prefix`
+  when "SA" is missing); ordinary words listed in `common_words_ar.txt` are never tagged as names.
+- Skills: «» for verbatim text only; OCR-only differences → «غير مقروء — يُتحقق بصريًا»; the ID number decides identity;
+  an IBAN letter with a different/invalid holder ID does not prove the creditor's ownership.
+- `policy.json`: Claude Sonnet ≥ 5.5 approved for ROUTINE tasks (`routine_only`); cards carry `task_type`
+  routine|complex and the state block advises switching to Opus for complex work (see `docs/GATES.md`).
 End-to-end (no real AI, no network): start `python tests/fake_llm.py <log.jsonl> <out.txt>`, point a test
 profile at `http://127.0.0.1:8765/v1` (`model.provider custom`), send a message with synthetic PII and
 check the log contains no raw values.

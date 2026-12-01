@@ -1,7 +1,7 @@
 ---
 name: th-session-start
 description: "Use when a new session starts, the user greets, or asks for a new task. Checks, engine, rules, then a task card and plan the USER approves."
-version: 1.2.0
+version: 1.3.0
 metadata:
   hermes:
     tags: [th-legal, session, onboarding, task-card, arabic]
@@ -29,12 +29,22 @@ Run this at the start of EVERY new session, before any other work, and again for
      «TH Chrome (العمل)» shortcut on the desktop, then check again.
 3. Report in ONE line, e.g. «✅ حماية البيانات تعمل · ✅ المنصة · ⚠️ جوجل: يلزم تسجيل الدخول».
 
-## 1. Engine (المحرك)
-The [TH-SESSION-STATE] block says whether the engine is approved. Approved: **Claude Opus 5.5 or newer**,
-**ChatGPT Sol 5.6 or newer**. An unapproved engine is blocked locally (it receives no content), so if you can
-read this the engine is approved — just state it in the one-line check. To switch: click the model name under
-the chat box (or `/model`). First use with no engine: Settings → Model/Providers → Anthropic or OpenAI →
-Sign in with THEIR OWN account. Never ask for a key or password in chat.
+## 1. Engine (المحرك) — split policy (1.3.0)
+The [TH-SESSION-STATE] block says whether the engine is approved. Approved for every task: **Claude Opus 5.5 or
+newer**, **ChatGPT Sol 5.6 or newer**. Approved for ROUTINE tasks only: **Claude Sonnet 5.5 or newer**. An unapproved
+engine is blocked locally (it receives no content), so if you can read this the engine is approved — just state it in
+the one-line check.
+- Every card gets a `task_type` (decide it yourself and show it on the card; unsure → `complex`):
+  - `routine`: proofreading, document/range checks, platform reading, sorting/listing, missing-documents checks;
+  - `complex`: identity/ownership determinations, power-of-attorney/standing validity, penalty/compensation, any
+    accept/reject legal opinion.
+- `ENGINE ADVICE` in the state block (Sonnet + complex task): BEFORE any opinion, recommend the switch in Arabic, e.g.
+  «هذه مهمة مركّبة تتضمن رأيًا قانونيًا؛ أوصي بالتبديل إلى Claude Opus عبر /model قبل إبداء الرأي، وتبقى بطاقة المهمة
+  وخطتها كما هي.» Mechanical steps may continue meanwhile. If the user declines, continue and name the engine in the report.
+- `ENGINE TIP` (Opus + routine task): you may mention once that Claude Sonnet is approved for this task at about half the
+  cost. Never insist.
+To switch: click the model name under the chat box (or `/model`). First use with no engine: Settings → Model/Providers →
+Anthropic or OpenAI → Sign in with THEIR OWN account. Never ask for a key or password in chat.
 
 ## 2. Rules (قواعد التدقيق) — mandatory
 Ask: «ما قواعد التدقيق والمراجعة لهذه المهمة؟». Shortcuts: `استخدام قواعد الجلسة السابقة` (read
@@ -51,6 +61,7 @@ Collect, then call `th_task` action `create`:
 | range | which items | restate as a concrete list/count |
 | sources | platform / Drive / local files | — |
 | mode | `read_only` or `edit` | «تجربة / بدون تعديل / قراءة فقط» = read_only |
+| task_type | decide it yourself (§1) and show it | `routine` or `complex`; unsure → `complex` |
 | rules | the rules from step 2 | numbered by the tool (M1-R1 …) |
 | clarification | REQUIRED when the request uses a vague verb (تنظيم، تعديل، تجهيز، تحسين، تنسيق، ضبط …) | ask exactly what changes and what must NOT change; the card can't be approved without it |
 
@@ -63,7 +74,9 @@ write_local_copy, edit_original, platform_save, platform_upload, drive_upload, i
 have changing kinds — they go to the report under «الإجراءات المطلوبة». Show the plan, ask for `/agree`.
 Then per step: `start_step` → do exactly that step → `done_step` with a short note. A step you didn't plan =
 a new plan + new approval (never silently add, skip or change steps). Changing actions (upload, platform save,
-edits outside ~/TH-Work, iLovePDF) are blocked by a local gate unless the current step's kind allows them.
+edits outside the work folder, iLovePDF) are blocked by a local gate unless the current step's kind allows them.
+Write every file of a task inside its task folder (the card's `dir`, shown as TASK FOLDER in the state block); a
+relative path such as `out/report.md` means `<task folder>/out/report.md`, never the home folder or `~/TH-Work/out`.
 Ranges: run them with the ledger (skill `th-batch-range`) inside the task folder.
 
 ## 5. Finish the task

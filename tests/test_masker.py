@@ -182,6 +182,115 @@ def test_technical_ids_not_masked_but_real_ids_are():
         assert GOOD_NID not in out and "⟦NID" in out, s
 
 
+# Ordinary words the eval leak check found tagged as NAME in some places and unmasked elsewhere.
+# Kept as code points (generated from plugins/th-privacy-shield/common_words_ar.txt) so this test does not
+# depend on that file being present or unchanged.
+COMMON_CP = (
+    (0x645, 0x633, 0x62a, 0x62e, 0x62f, 0x645, 0x20, 0x62a, 0x62c, 0x631, 0x64a, 0x628, 0x64a,),
+    (0x627, 0x644, 0x645, 0x62f, 0x64a, 0x646,),
+    (0x627, 0x644, 0x62a, 0x648, 0x627, 0x631, 0x64a, 0x62e,),
+    (0x627, 0x644, 0x646, 0x648, 0x639,),
+    (0x627, 0x644, 0x648, 0x643, 0x64a, 0x644,),
+    (0x646, 0x645, 0x648, 0x630, 0x62c, 0x20, 0x627, 0x644, 0x645, 0x637, 0x627, 0x644, 0x628, 0x629,),
+    (0x627, 0x644, 0x645, 0x637, 0x627, 0x644, 0x650, 0x628),  # added after the v1.3.0 eval
+    (0x645, 0x62a, 0x637, 0x627, 0x628, 0x642),  # added after the v1.3.0 eval
+)
+
+
+def test_common_words_never_names():
+    words = ["".join(chr(c) for c in t) for t in COMMON_CP]
+    listed = {M.norm_arabic_name(w) for w in words}
+    assert listed <= M.COMMON_WORDS, "common_words_ar.txt lost an entry"
+    v = V()
+    for w in words:
+        for t in (w, "المدعي: " + w, "السيد " + w, "ورد في " + w + " ما يلي"):
+            assert "NAME-" not in M.mask_text(t, v), "common word tagged as a name"
+    # a vault that already holds such a word as a NAME (old masker) must not spread it either
+    v2 = M.Vault(load=lambda: {"entries": [{"cat": "NAME", "n": 1, "raw": words[0], "key": "NAME:" + words[0],
+                                            "status": "ok", "hints": []}], "counters": {"NAME": 1}})
+    assert "NAME-" not in M.mask_text("نص " + words[0] + " نص", v2)
+    # real (synthetic) names next to those words are still masked
+    syn = " ".join("".join(chr(c) for c in w) for w in ((0x633, 0x627, 0x644, 0x645), (0x628, 0x646), (0x641, 0x647, 0x62F), (0x627, 0x644, 0x62F, 0x648, 0x633, 0x631, 0x64A)))  # synthetic name
+    o = M.mask_text("المدعي: " + syn + " " + words[0] + " رقم الهوية " + GOOD_NID, V())
+    assert syn not in o
+    assert "NAME-1" in o and GOOD_NID not in o
+
+
+def test_iban_rtl_reversed_and_prefixless():
+    g = [GOOD_IBAN[i:i + 4] for i in range(0, 24, 4)]
+    reversed_ocr = " ".join(reversed(g[1:])) + "  " + chr(0x200E) + g[0] + chr(0x200F)
+    v = V()
+    o1 = M.mask_text(GOOD_IBAN, v)
+    o2 = M.mask_text("رقم الآيبان:  " + reversed_ocr, v)
+    toks = lambda o: [m.group(0) for m in M.TOKEN_RE.finditer(o)]
+    assert toks(o1) == toks(o2) and len(toks(o1)) == 1, "RTL-reversed OCR reading must get the SAME token"
+    nopre = GOOD_IBAN[2:]
+    o3 = M.mask_text("رقم الحساب " + " ".join(nopre[i:i + 4] for i in range(0, 22, 4)), v)
+    assert nopre[:8] not in o3.replace(" ", "") and "BAD:no-prefix" in o3 and "IBAN-1" in o3  # ≈IBAN-1 hint
+    o4 = M.mask_text("الآيبان " + nopre, v)
+    assert nopre not in o4 and "IBAN-2" in o4
+    # claim-number lists (no IBAN label, no SA) stay readable
+    claims = " ".join(str(3101 + i) for i in range(5))
+    assert claims in M.mask_text("for c in " + claims + "; do", v)
+    st, hints = M.validate("IBAN", reversed_ocr)
+    assert st == "ok" and "bank=AlRajhi" in hints
+
+
+def test_json_escaped_tool_results():
+    """Serialised tool results put an escaped newline (backslash + n) right before a value; the
+    letter n must not hide an IBAN, ID or name from the boundary-anchored patterns (v1.3.0 eval leak)."""
+    import json
+    spaced_iban = " ".join(GOOD_IBAN[i:i + 4] for i in range(0, 24, 4))
+    syn = " ".join("".join(chr(c) for c in w) for w in ((0x633, 0x627, 0x644, 0x645), (0x628, 0x646), (0x641, 0x647, 0x62F), (0x627, 0x644, 0x62F, 0x648, 0x633, 0x631, 0x64A)))
+    NL = chr(10)
+    for raw in (spaced_iban, GOOD_IBAN, GOOD_IQAMA):
+        once = json.dumps("label" + NL + NL + raw + NL + "status: ok")
+        twice = json.dumps([{"content": json.dumps({"out": "x" + NL + raw})}])
+        for txt in (once, twice):
+            out = M.mask_text(txt, V())
+            assert raw not in out and raw.replace(" ", "") not in out
+    name_label = "".join(chr(c) for c in (0x627, 0x644, 0x627, 0x633, 0x645)) + ":"
+    out = M.mask_text(json.dumps(name_label + NL + syn + NL, ensure_ascii=False), V())
+    assert syn not in out
+
+
+
+def test_report_words_after_name_label_not_names():
+    """v1.3.0 eval (split T2): «اسم الدائن: متطابق ...» in the agent's own report was tagged NAME, and the agent
+    rewrote its report 20+ times to remove a name that was not there. Verdict words end a label capture."""
+    label = "اسم الدائن: "
+    for tail in ("متطابق في نموذج المطالبة وعقد التوريد", "لا اختلاف بين المستندات", "الرمز المحجوب نفسه في المستندات",
+                 "مختلف إملائيًا بين النموذج والعقد", "غير مطابق للهوية"):
+        assert "NAME-" not in M.mask_text(label + tail, V()), tail
+    syn = " ".join("".join(chr(c) for c in w) for w in ((0x633, 0x627, 0x644, 0x645), (0x628, 0x646), (0x641, 0x647, 0x62F), (0x627, 0x644, 0x62F, 0x648, 0x633, 0x631, 0x64A)))
+    out = M.mask_text(label + syn + " متطابق في المستندات", V())
+    assert syn not in out and "NAME-1" in out and "متطابق في المستندات" in out
+
+def test_bare_iban_digits_without_label_masked():
+    """v1.3.1 eval leak: an IBAN read right-to-left (reversed 4-digit groups, no SA) entered the vault, then came back
+    unmasked when the agent echoed the restored token in a terminal loop (no IBAN label within 40 chars)."""
+    v = V()
+    digits = GOOD_IBAN[2:]
+    groups = [GOOD_IBAN[i:i + 4] for i in range(0, 24, 4)]
+    rev24 = " ".join(reversed(["".join(chr(ord(c)) for c in g) for g in groups]))
+    rev24 = rev24.replace("SA", "")  # 'SA' lost in the reading: 22 digits in reversed groups
+    pad = "x" * 60 + chr(10)
+    for bare in (digits, " ".join(digits[i:i + 4] for i in range(0, 22, 4))):
+        out = M.mask_text(pad + bare + ": iban: ok", v)
+        assert digits not in out.replace(" ", ""), "valid IBAN reading must be masked without a label"
+    # a value the vault already knows is masked wherever it reappears, even when it is not a valid reading
+    odd = "".join(str((int(c) + 3) % 10) for c in digits) + "12"
+    M.mask_text("رقم الآيبان " + odd, v)
+    out = M.mask_text(pad + json_escaped(odd), v)
+    assert odd not in out.replace(" ", "")
+    # ordinary long numbers (amount lists, claim ranges) stay readable
+    assert "1000000 2500000" in M.mask_text(pad + "1000000 2500000", v)
+
+
+def json_escaped(x):
+    import json
+    return json.dumps("out:" + chr(10) + x + chr(10))[1:-1]
+
 if __name__ == "__main__":
     import inspect
     fails = 0

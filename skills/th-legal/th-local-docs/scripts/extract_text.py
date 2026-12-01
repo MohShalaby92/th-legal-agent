@@ -2,7 +2,8 @@
 
   python extract_text.py <file> [--max-chars 60000] [--ocr auto|force|off] [--dates]
 
-  --ocr auto   (default) OCR pages that have no usable text layer, if local Tesseract is installed
+  --ocr auto   (default) use the PDF text layer; OCR only pages that have no usable text layer
+               (judged after Arabic normalisation), if local Tesseract is installed
   --ocr force  OCR every page (use when the text layer is garbled)
   --save DIR   also save the (masked) text as DIR/evidence/<file>.txt, so findings can be checked
                later with `th verify DIR`
@@ -28,12 +29,24 @@ def norm(s: str) -> str:
     return unicodedata.normalize("NFKC", s)
 
 
+# Arabic letters (hamza .. yeh) and Latin letters. Counted AFTER NFKC: many PDFs store Arabic as
+# presentation forms (U+FB50-U+FEFF), which look like "no letters" before normalisation.
+_LETTER = re.compile("[" + chr(0x0621) + "-" + chr(0x064A) + "A-Za-z]")
+
+
+def _letters(t: str) -> int:
+    return len(_LETTER.findall(norm(t)))
+
+
 def _poor(t: str) -> bool:
-    letters = re.findall(r"[\u0600-\u06FFA-Za-z]", t)
-    return len(t.strip()) < 15 or len(letters) < 10
+    """True only when the page has no usable text layer (checked on the NORMALISED text)."""
+    t = norm(t)
+    return len(t.strip()) < 15 or _letters(t) < 10
 
 
 def pdf(p: Path, ocr_mode: str):
+    """Text layer first. --ocr auto OCRs ONLY pages without a usable text layer, and keeps the text
+    layer when OCR reads fewer letters than it. --ocr force OCRs every page."""
     try:
         import pymupdf as fitz
     except ImportError:
@@ -43,18 +56,18 @@ def pdf(p: Path, ocr_mode: str):
         yield "[PDF IS PASSWORD-PROTECTED – needs unlock]"
         return
     for i, page in enumerate(doc, 1):
-        t = page.get_text("text", sort=True).strip()
+        t = norm(page.get_text("text", sort=True)).strip()
         yield f"=== page {i} ==="
         if ocr_mode == "force" or (ocr_mode == "auto" and _poor(t)):
             o = ocr_local.ocr_page(page)
-            if o is not None:
+            if o is not None and (ocr_mode == "force" or _letters(o) > _letters(t)):
                 yield "[OCR]"
                 yield norm(o)
                 continue
             if _poor(t):
                 yield f"[NO TEXT LAYER – scanned page, needs OCR] (images on page: {len(page.get_images())}; {ocr_local.status()})"
                 continue
-        yield norm(t)
+        yield t
 
 
 def image(p: Path, ocr_mode: str):
@@ -141,7 +154,16 @@ def main():
     if "--save" in args:
         ev = Path(args[args.index("--save") + 1]).expanduser() / "evidence"
         ev.mkdir(parents=True, exist_ok=True)
-        (ev / f"{p.stem}{p.suffix}.txt").write_text(f"SOURCE: {p.name}\n{masked}", encoding="utf-8")
+        # [1.3.1] claim folders hold files with the SAME names (every claim has its own «form.docx»): a second file
+        # with the same name from another folder must not overwrite the first one's evidence -> prefix the folder
+        folder = mask(p.resolve().parent.name)
+        target = ev / f"{p.stem}{p.suffix}.txt"
+        if target.exists():
+            head = target.read_text(encoding="utf-8", errors="replace").split("\n", 2)[:2]
+            prev = head[1][len("FOLDER: "):] if len(head) > 1 and head[1].startswith("FOLDER: ") else None
+            if prev is not None and prev != folder:
+                target = ev / f"{folder}_{p.stem}{p.suffix}.txt"
+        target.write_text(f"SOURCE: {p.name}\nFOLDER: {folder}\n{masked}", encoding="utf-8")
     print(masked[:limit])
     if len(masked) > limit:
         print(f"\n[TRUNCATED at {limit} chars of {len(masked)} — rerun with --max-chars or read by page]")

@@ -1,7 +1,7 @@
 ---
 name: th-local-docs
 description: "Use when reading PDF/DOCX/XLSX content for review. Local text extraction with page markers, scan detection and OCR routing."
-version: 1.2.0
+version: 1.3.0
 metadata:
   hermes:
     tags: [th-legal, pdf, docx, xlsx, extraction, ocr, arabic]
@@ -23,7 +23,8 @@ th find <words...> [--in desktop|downloads|documents|work|all] [--ext pdf,docx]
 Pre-approved; the output is masked by the script itself before printing (independent of the plugin).
 Output has `=== page N ===` markers. Never read documents with ad-hoc `python -c` / `cat` / pymupdf
 snippets — their output is not masked by the script.
-- Scanned pages are OCR'd **locally** (Tesseract, Arabic+English) automatically (`--ocr auto`); OCR text
+- PDFs: the text layer is used (judged after Arabic normalisation, so presentation-form PDFs count as text). Only
+  pages with no usable text layer are OCR'd **locally** (Tesseract, Arabic+English, `--ocr auto`); OCR text
   is marked `[OCR]`. Use `--ocr force` when a text layer exists but is garbled (reversed/broken letters).
 - `--dates`: prints only dates (page, date, هجري/ميلادي, nearby label such as «حررت بتاريخ»). Use it
   whenever the task only needs dates (e.g. settlement creation dates) — less data, fewer misreads.
@@ -37,7 +38,7 @@ snippets — their output is not masked by the script.
 | Output | Meaning | Action |
 |---|---|---|
 | `[NO TEXT LAYER … local OCR not installed]` | scanned, OCR missing | ask the user to run TH-Legal-Setup again (installs OCR); otherwise iLovePDF **OCR PDF** inside an approved plan |
-| `[OCR]` text with odd words | OCR misreads | mark values «مقروء آليًا — يُرجى التحقق» |
+| `[OCR]` text with odd words | OCR misreads | if the same field is clean elsewhere in the document: «غير مقروء — يُتحقق بصريًا» (not an issue row); otherwise mark the value «مقروء آليًا — يُرجى التحقق» |
 | `[PDF IS PASSWORD-PROTECTED …]` | locked | ask the user; iLovePDF **Unlock PDF** only if they approve |
 | `[BLOCKED] privacy shield …` | masker missing | stop; ask the user to run TH-Legal-Setup again |
 | `ModuleNotFoundError` | deps missing | ask permission, then `python -m pip install pymupdf python-docx openpyxl` |

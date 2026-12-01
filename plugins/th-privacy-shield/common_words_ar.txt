@@ -1,0 +1,12 @@
+# Ordinary Arabic words/phrases that must NEVER be tagged as a person's NAME (masker false positives).
+# Source: th-eval leak check (vault entries tagged NAME in some places and left unmasked elsewhere;
+# checked not to be names in the dataset generator lists or the given-name lexicon).
+# One entry per line; compared after name normalisation (hamza/taa-marbuta/alif-maqsura folded).
+مستخدم تجريبي
+المدين
+التواريخ
+النوع
+الوكيل
+نموذج المطالبة
+المطالِب
+متطابق

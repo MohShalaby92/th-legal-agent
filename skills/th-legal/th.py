@@ -12,6 +12,7 @@
   find <words...> [--in desktop|downloads|documents|work|all] [--ext pdf,docx]
                                    find files on this PC by name (masked paths)
   verify <task_dir> [report.md]    check report quotes against saved evidence + plan vs done
+  check id|iban <value-or-token>  deterministic ID checksum / IBAN mod-97 + bank (prints only ok/BAD)
   session-log [--session <id>]     export the real session transcript (masked) to TH-Work/session-logs
   paths                            where the TH skills live (for browser_exec imports)
 """
@@ -28,6 +29,7 @@ CMDS = {
     "ledger": HERE / "th-batch-range" / "scripts" / "ledger.py",
     "find": HERE / "th-local-docs" / "scripts" / "find_files.py",
     "verify": HERE / "th-document-review" / "scripts" / "verify.py",
+    "check": HERE / "th-document-review" / "scripts" / "check.py",
     "session-log": HERE / "th-session-start" / "scripts" / "session_log.py",
 }
 

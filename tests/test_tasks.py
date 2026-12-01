@@ -52,9 +52,9 @@ CARD = dict(title="تدقيق المطالبة 2006", deliverable="تقرير م
 
 # ----------------------------------------------------------------------------- engine gate
 def test_engine_policy():
-    for m in ("claude-opus-5-5", "anthropic/claude-opus-5.5", "claude-opus-6", "gpt-5.6-sol", "gpt-6-sol", "openai-gpt-56-sol"):
+    for m in ("claude-opus-5-5", "anthropic/claude-opus-5.5", "claude-opus-6", "gpt-5.6-sol", "gpt-6-sol", "openai-gpt-56-sol", "claude-sonnet-5-5", "anthropic/claude-sonnet-5.6"):
         assert POL.check(m)[0], m
-    for m in ("upstage/solar-mini4:free", "claude-opus-4.6", "claude-opus-5", "gpt-5.5-sol", "gpt-6-sol-mini", "claude-sonnet-5-5", ""):
+    for m in ("upstage/solar-mini4:free", "claude-opus-4.6", "claude-opus-5", "gpt-5.5-sol", "gpt-6-sol-mini", "claude-sonnet-5-4", "claude-haiku-5-5", "claude-sonnet-5-5-mini", ""):
         assert not POL.check(m)[0], m
 
 
@@ -200,7 +200,7 @@ def test_whats_new_shown_once_and_tools_scripts():
         mark.unlink()
     o1 = ctx.hooks["transform_llm_output"](response_text="أ", session_id="s-wn", model="claude-opus-5-5")
     o2 = ctx.hooks["transform_llm_output"](response_text="ب", session_id="s-wn", model="claude-opus-5-5")
-    assert "الجديد في الإصدار 1.2.0" in o1 and "الجديد في الإصدار" not in (o2 or "")
+    assert "الجديد في الإصدار 1.3.0" in o1 and "الجديد في الإصدار" not in (o2 or "")
     # verify.py: quotes are checked against saved evidence
     import json as _j, subprocess
     td = Path(os.environ["TH_WORK_DIR"]) / "verify-t"
@@ -215,6 +215,80 @@ def test_whats_new_shown_once_and_tools_scripts():
                        env=dict(os.environ, PYTHONIOENCODING="utf-8"))
     assert "ATTENTION" in r.stdout and "1/2" in r.stdout and "M1-R9" in r.stdout, r.stdout + r.stderr
 
+
+def test_split_policy_routine_complex_advice():
+    assert POL.tier("claude-sonnet-5-5") == "routine" and POL.tier("claude-opus-5-5") == "full"
+    assert POL.tier("claude-sonnet-5-4") == "" and not POL.check("claude-sonnet-5-4")[0]
+    pre = ctx.hooks["pre_llm_call"]
+    # complex task on the routine-only engine -> recommend the full-tier engine before the opinion
+    assert call("s-split1", action="create", task_type="complex", **CARD)["ok"]
+    st = pre(session_id="s-split1", model="claude-sonnet-5-5")["context"]
+    assert "type: complex" in st and "ENGINE ADVICE" in st and "Claude Opus" in st and "/model" in st, st
+    assert "ENGINE ADVICE" not in pre(session_id="s-split1", model="claude-opus-5-5")["context"]
+    # routine task: no advice on Sonnet; an optional cost tip on Opus
+    assert call("s-split2", action="create", task_type="routine", **CARD)["ok"]
+    st = pre(session_id="s-split2", model="claude-sonnet-5-5")["context"]
+    assert "ENGINE ADVICE" not in st and "type: routine" in st
+    assert "ENGINE TIP" in pre(session_id="s-split2", model="claude-opus-5-5")["context"]
+    # no task yet on Sonnet: a note about routine-only
+    assert "ENGINE NOTE" in pre(session_id="s-split-none", model="claude-sonnet-5-5")["context"]
+    # missing type -> complex (safe default); update_card changes it; the card shows it
+    r = call("s-split3", action="create", **CARD)
+    assert "task_type was not given" in r["next"] and T.TASK_TYPES["complex"] in r["card"]
+    r = call("s-split3", action="update_card", task_type="routine")
+    assert T.TASK_TYPES["routine"] in r["card"]
+    # the engine gate still refuses unapproved engines (no content sent)
+    out = P.on_llm_request(request={"model": "claude-sonnet-5-4", "messages": [{"role": "user", "content": "x"}]},
+                           model="claude-sonnet-5-4")
+    assert out["reason"] == "engine not approved"
+    assert ctx.hooks["transform_llm_output"](response_text="x", session_id="s-split1", model="claude-sonnet-5-4") \
+        == POL.blocked_message("claude-sonnet-5-4")
+
+
+def test_verify_nested_evidence_and_masked_quotes():
+    import json as _j, subprocess
+    M = P.M
+    td = Path(os.environ["TH_WORK_DIR"]) / "verify-nested"
+    ev = td / "evidence" / "claim-1" / "evidence"
+    ev.mkdir(parents=True, exist_ok=True)
+    (td / "out").mkdir(exist_ok=True)
+    src = "رقم الهوية: " + GOOD_NID + " والمستند مؤرخ في الشهر الماضي"
+    (ev / "id.pdf.txt").write_text("SOURCE: id.pdf\n" + M.mask_text(src, P.VAULT), encoding="utf-8")
+    short_tok = M.mask_text(GOOD_NID, P.VAULT).split("|")[0] + chr(0x27E7)   # token without hints
+    (td / "task.json").write_text(_j.dumps({"id": "M1", "rules": [], "plan": {"steps": []}}), encoding="utf-8")
+    report = ("«رقم الهوية: " + GOOD_NID + "» ثم «رقم الهوية: " + short_tok + "» ثم «والمستند مؤرخ في الشهر الماضي» "
+              "ثم «صياغة مقترحة ليست في المصدر»")
+    (td / "report.md").write_text(report, encoding="utf-8")
+    script = Path(__file__).resolve().parents[1] / "skills" / "th-legal" / "th-document-review" / "scripts" / "verify.py"
+    r = subprocess.run([sys.executable, str(script), str(td)], capture_output=True, text=True, encoding="utf-8",
+                       env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    assert "quotes 3/4 verified" in r.stdout and "evidence files: 1" in r.stdout, r.stdout + r.stderr
+    assert GOOD_NID not in r.stdout
+
+
+
+def test_terminal_writes_outside_task_folder_blocked():
+    """v1.3.0 eval: the agent copied its report to ~/out and ~/TH-Work/out with a terminal command (write_file was
+    already gated). Copy/mkdir/redirect targets outside the work folder are now local_write; the state block names
+    the task folder as the only place for task files."""
+    work = Path(os.environ["TH_WORK_DIR"])
+    home = Path.home()
+    tw = G.terminal_write_targets
+    assert tw('mkdir -p C:/Users/x/out && cp "$T/report.md" C:/Users/x/out/report.md')
+    assert [os.path.normpath(x) for x in tw('cp "$T/report.md" "$HOME/TH-Work/out/report.md"')] == [os.path.normpath(str(home / "TH-Work" / "out" / "report.md"))]
+    assert tw("echo hi > ~/out/r.md") and tw("cat a | tee /c/Users/x/out/r.md")
+    assert tw('cp "C:/data/claims/a.pdf" "$T/in/a.pdf"') == []          # source outside, target unknown/inside
+    assert tw("th extract x.pdf 2>&1 > /dev/null; ls -la C:/Users/x/out") == []  # reads only
+    sid = "s-gate-term"
+    call(sid, action="create", **CARD)
+    for cmd in ('mkdir -p C:/Users/x/out && cp "$T/report.md" C:/Users/x/out/report.md',
+                'cp "$T/report.md" "$HOME/out/report.md"', "echo x > " + str(home / "Desktop" / "r.md")):
+        assert _gate(sid, "terminal", {"command": cmd})["action"] == "block", cmd
+    inside = str(work / "M1" / "out" / "report.md").replace(chr(92), "/")
+    assert _gate(sid, "terminal", {"command": 'cp "$T/report.md" "' + inside + '"'}) is None
+    assert _gate(sid, "terminal", {"command": "th verify . out/report.md; ls C:/Users"}) is None
+    inj = ctx.hooks["pre_llm_call"](session_id=sid, model="claude-opus-5-5")["context"]
+    assert "TASK FOLDER:" in inj and "~/TH-Work/out" in inj and "out/report.md" in inj
 
 if __name__ == "__main__":
     import inspect

@@ -1,7 +1,7 @@
 ---
 name: th-batch-range
 description: "Use when the user gives a range or a list of items to process. Ledger-driven loop that does not stop until every item is done."
-version: 1.2.0
+version: 1.3.0
 metadata:
   hermes:
     tags: [th-legal, batch, range, ledger]
@@ -27,6 +27,8 @@ while true:
   process item (download → extract → check → write findings to out/<item>.md)
   th ledger mark <task> <item> ok|issues|failed|skipped "<short reason>"
 ```
+- Claims / documents: apply `th-document-review` in full for every item, including «ضوابط إلزامية» R1–R4 and
+  `th check id|iban <token>` for EVERY ID and IBAN (never compute checksums yourself).
 - One item failing (unreadable file, page error, missing attachment) → mark `failed` with the reason and
   continue. Retry each failed item once at the end.
 - Do NOT ask "هل أكمل؟". Do not stop after N items. Progress note to the user every ~10 items
